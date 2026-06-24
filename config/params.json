@@ -1,0 +1,26 @@
+{
+  "_note": "Parameter Setup-1 yang BISA di-tune lewat loop 'Belajar Loss' (plan B, approval Ghaith). SL DIKUNCI flat 100p dan TIDAK BOLEH dilebarkan. fib_entry hanya boleh dari level resmi Ghaith.",
+  "fib_entry": 0.618,
+  "fib_entry_allowed": [
+    0.618,
+    0.788,
+    0.886,
+    1.0
+  ],
+  "fib_tp1": -0.55,
+  "sl_pips_fixed": 100,
+  "sl_locked": true,
+  "sl_plus_pips": 3,
+  "lot": 0.02,
+  "wick_window": 24,
+  "peak_k": 2,
+  "wick_lookback": 24,
+  "enable_entry_2": false,
+  "pivot_enabled": false,
+  "reversal_no_reclaim": false,
+  "reversal_reclaim_window": 6,
+  "reversal_one_shot_guard": false,
+  "major_k": 5,
+  "major_lookback": 200,
+  "_ll005_change": "22 Jun 2026: wick_window 2→24, drop all LL-002 reversal guards. ACC Ghaits — global relax borderline (score≥50). See memory LL-005."
+}
