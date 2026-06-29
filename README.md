@@ -3,6 +3,7 @@
 Final, clean copy of the **Ghaith trading methods** for XAUUSD:
 - **Engine H1**: Setup-1 (Intraday Opening Zone) on H1 timeframe (LL-005)
 - **Engine H4**: Weekly breakout on H4 timeframe (Senin-only, ACC 29 Jun 2026)
+- **Engine M5**: Per-hour box breakout on M5 timeframe (ACC 29 Jun 2026)
 
 This is the **production method only** — research artifacts, working scripts, and backtest infrastructure live in the separate [`Ghaith-Agent`](https://github.com/wildanibnthahaa/Ghaith-Agent) repo.
 
@@ -41,6 +42,22 @@ Backtest: **830 signals** across 557 Senin cases (5,622 historical, 2004-2026).
 
 H4 weekly fires 1× per Senin (49.6% of Senin have ≥1 break-solid). Each trade averages 3.6× more pips than H1.
 
+### Engine M5 — Per-Hour Box (29 Jun 2026, smoke test)
+
+Smoke test (50 cases, 7,582 hours processed):
+
+| Metric | Value |
+|---|---|
+| Active hours (≥1 signal) | 3,308 (43.6%) |
+| Total signals | 8,008 |
+| WIN (TP hit) | 4,164 (52%) |
+| LOSS (SL hit) | 0 ⚠️ |
+| NO_FILL | 1,728 (21.6%) |
+| OPEN (mark-to-market) | 2,116 (26.4%) |
+| NET pips (incl. MTM) | +15,469.6 |
+
+⚠️ **Caveats**: 0 LOSS in smoke test because 30-pip SL ($3.00) is loose relative to typical 1-hour M5 move ($1-3). 26% OPEN positions may behave differently if held cross-hour. Full backtest TBD.
+
 ---
 
 ## Repo layout
@@ -51,13 +68,16 @@ H4 weekly fires 1× per Senin (49.6% of Senin have ≥1 break-solid). Each trade
 ├── RUST_PORT.md         ← Rust conversion guide (module layout, types, validation)
 ├── docs/
 │   ├── method.md        ← canonical Setup-1 H1 method spec (7-step entry)
-│   └── method-h4.md     ← Engine H4 weekly method spec (Senin-only breakout)
+│   ├── method-h4.md     ← Engine H4 weekly method spec (Senin-only breakout)
+│   └── method-m5.md     ← Engine M5 per-hour box method spec (M5 box breakout)
 ├── config/
 │   ├── params.json      ← LL-005 final params (SL locked at 100p, fib 0.618)
-│   └── params-h4.json   ← Engine H4 params (H4-specific: PROXY zone, Friday close)
+│   ├── params-h4.json   ← Engine H4 params (H4-specific: PROXY zone, Friday close)
+│   └── params-m5.json   ← Engine M5 params (per-hour box, 30p SL, fib -0.272 TP)
 └── src/
     ├── engine.js        ← Engine H1 (Setup-1 intraday, deterministic, no LLM)
-    └── engine-h4.js     ← Engine H4 (weekly breakout, Senin-only, multi-signal)
+    ├── engine-h4.js     ← Engine H4 (weekly breakout, Senin-only, multi-signal)
+    └── engine-m5.js     ← Engine M5 (per-hour box, M5 multi-signal)
 ```
 
 ---
@@ -93,11 +113,24 @@ See `docs/method.md` for the full 7-step spec with all rules.
 
 See `docs/method-h4.md` for the full spec with caveats.
 
+### Engine M5 — Per-Hour Box — M5 timeframe
+
+1. **Mark Zone** = first M5 candle of each hour (HH:00:00 UTC), high → low.
+2. **Wick crosses zone** (high > zhi or low < zlo). Both-sides wick = skip (spike).
+3. **Confirm 6 M5 candles** (30 min outside zone).
+4. **Fibo of breaksolid move**: 0 = breakout extreme, 1 = zone edge.
+5. **Entry** = fib 0.618 = retrace 61.8% from breakout toward zone.
+6. **TP** = fib -0.272 = extension 27.2% beyond breakout (in breakout direction).
+7. **SL = 30 pips fixed** ($3.00).
+8. **Lifetime cap** = HH:59:55 (end of hour).
+
+See `docs/method-m5.md` for the full spec with caveats (high OPEN rate, loose SL).
+
 ---
 
 ## Engines
 
-`src/engine.js` and `src/engine-h4.js` are deterministic, no LLM. Read `ohlc/<tf>.json` / `forward/ohlc-240.json`, write `analysis.json` / per-signal results. Tunable parameters loaded from `config/params.json` / `config/params-h4.json`.
+`src/engine.js`, `src/engine-h4.js`, and `src/engine-m5.js` are deterministic, no LLM. Read `ohlc/<tf>.json` / `forward/ohlc-<tf>.json`, write `analysis.json` / per-signal results. Tunable parameters loaded from `config/params*.json`.
 
 ```bash
 # Engine H1 CLI
@@ -106,14 +139,19 @@ node src/engine.js chart-data/<case-folder>
 # Engine H4 CLI
 node src/engine-h4.js chart-data/<case-folder>
 
+# Engine M5 CLI
+node src/engine-m5.js chart-data/<case-folder>
+
 # As modules
 const { analyzeCase: analyzeH1 } = require("./src/engine.js");
 const { analyzeCase: analyzeH4 } = require("./src/engine-h4.js");
+const { analyzeCase: analyzeM5 } = require("./src/engine-m5.js");
 analyzeH1(caseDir, { quiet: true });
 analyzeH4(caseDir, { quiet: true });
+analyzeM5(caseDir, { quiet: true });
 ```
 
-Both engines are refactored for Rust conversion (clean headers, type-mapping notes, `// TODO(rust):` markers). Logic identical to working copies in `Ghaith-Agent`.
+All engines are refactored for Rust conversion (clean headers, type-mapping notes, `// TODO(rust):` markers). Logic identical to working copies in `Ghaith-Agent`.
 
 ---
 
@@ -128,8 +166,9 @@ Both engines are refactored for Rust conversion (clean headers, type-mapping not
 | **LL-005** | **Jun 23** | **H1** | **wick_window 2→24, drop LL-002 guards. +115k pips, +2pp WR.** |
 | **v1** | **Jun 29** | **H4** | First H4 weekly spec — TP from zone-fib (max $1.70). WR 94.28%, NET +54.8k. |
 | **v2** | **Jun 29** | **H4** | **TP from next_swing_fwd (mirror H1 mechanism). WR 95.03%, NET +174.4k.** |
+| **v1** | **Jun 29** | **M5** | First M5 spec — per-hour box, 30p SL, fib -0.272 TP. Smoke test 50 cases: 8008 signals, WR 100% resolved, +15.5k pips. ⚠️ 26% OPEN, 0 LOSS (loose SL). Full backtest TBD. |
 
-This repo = LL-005 (H1) + Engine H4 v2.
+This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v1.
 
 ---
 
