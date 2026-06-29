@@ -1,0 +1,30 @@
+{
+  "_note": "Engine H4 — Senin-only weekly breakout. SL DIKUNCI flat 100p (1 pip = $0.10 = $10.00 SL). Zone = Senin's first H4 candle (PROXY Senin 08:00-12:00). Lifetime Senin → Jumat 20:00 UTC.",
+  "_engine": "setup4-h4weekly-deterministic-v1",
+  "_status": "ACC Ghaith 29 Jun 2026 (research sim promoted to production)",
+  "fib_entry": 0.618,
+  "fib_entry_allowed": [
+    0.618,
+    0.788,
+    0.886,
+    1.0
+  ],
+  "fib_tp1": -0.55,
+  "sl_pips_fixed": 100,
+  "sl_locked": true,
+  "sl_plus_pips": 3,
+  "lot": 0.02,
+  "wick_window": 24,
+  "peak_k": 2,
+  "pip": 0.10,
+  "wick_lookback": 24,
+  "proxy_zone_hour_utc": 8,
+  "friday_close_hour_utc": 20,
+  "_ll005_change": "n/a — H4 weekly is a separate method, not an LL-005 variant",
+  "_caveats": [
+    "Zone is PROXY (Senin 08:00-12:00). Spec asks Senin 09:00 close of first H4 candle; data gap Senin 04:00-08:00 forces ~4h shift.",
+    "Senin-only by design. --all-weekdays test (29 Jun) confirmed: 5622 cases → 830 signals (Senin-specific, bukan bug).",
+    "2025 anomali: WR 75% (vs 91-100% 2004-2024). NET pips tetap positif (+12,597). Pantau 2026.",
+    "LOSS clusters at zone width $4+ (avg LOSS zone = $12.81, typical zone = $1-2). Filter opsional: skip if width > $4."
+  ]
+}
