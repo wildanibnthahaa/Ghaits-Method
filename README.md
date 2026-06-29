@@ -5,6 +5,7 @@ Final, clean copy of the **Ghaith trading methods** for XAUUSD:
 - **Engine H4**: Weekly breakout on H4 timeframe (Senin-only, ACC 29 Jun 2026)
 - **Engine M5**: Per-hour box breakout on M5 timeframe (ACC 29 Jun 2026)
 - **Engine M15**: Per-4H box breakout on M15 timeframe (ACC 30 Jun 2026)
+- **Engine M1**: Per-15min box breakout on M1 timeframe (ACC 30 Jun 2026)
 
 This is the **production method only** — research artifacts, working scripts, and backtest infrastructure live in the separate [`Ghaith-Agent`](https://github.com/wildanibnthahaa/Ghaith-Agent) repo.
 
@@ -89,6 +90,25 @@ Backtest: **5,622 cases**, XAUUSD M15, 2004-2026, **1,347,684 signals**.
 
 All years 2004-2025 NET positive. 2025 shows WR drop to 58.6% (Loss 19K vs 6-13K earlier years) but still profitable (+454K pips).
 
+### Engine M1 — Per-15min Box + Carry-Forward (30 Jun 2026, full backtest)
+
+Backtest: **5,622 cases**, XAUUSD M1, 2004-2026, **20,819,208 signals**.
+
+| Metric | Value |
+|---|---|
+| Total signals | 20,819,208 (avg 3,704/case) |
+| Filled | 14,273,815 (68.56% fill rate) |
+| **WIN** | **12,991,886** |
+| **LOSS** | **1,240,014** |
+| OPEN (24h max hold) | 41,915 |
+| NO_FILL | 6,545,393 |
+| **Win Rate** | **91.29%** |
+| **NET pips** | **+24,570,616.7** |
+| EV per trade | +1.72 pips |
+| Runtime | 422 seconds (7 min) |
+
+96 boxes per day (every 15 min). Confirm 5 M1 (5 min). Wick window 5 M1 (5 min). Signals carry-forward 24h max (mirror M5/M15). ⚠️ Avg +1.72 pips/trade — spread/slippage on M1 could erode edge. Designed for algorithmic execution, not manual.
+
 ---
 
 ## Repo layout
@@ -101,17 +121,20 @@ All years 2004-2025 NET positive. 2025 shows WR drop to 58.6% (Loss 19K vs 6-13K
 │   ├── method.md        ← canonical Setup-1 H1 method spec (7-step entry)
 │   ├── method-h4.md     ← Engine H4 weekly method spec (Senin-only breakout)
 │   ├── method-m5.md     ← Engine M5 per-hour box method spec (M5 box breakout)
-│   └── method-m15.md    ← Engine M15 per-4H box method spec (M15 box + carry-forward)
+│   ├── method-m15.md    ← Engine M15 per-4H box method spec (M15 box + carry-forward)
+│   └── method-m1.md     ← Engine M1 per-15min box method spec (M1 box + carry-forward)
 ├── config/
 │   ├── params.json      ← LL-005 final params (SL locked at 100p, fib 0.618)
 │   ├── params-h4.json   ← Engine H4 params (H4-specific: PROXY zone, Friday close)
 │   ├── params-m5.json   ← Engine M5 params (per-hour box, 30p SL, fib -0.272 TP)
-│   └── params-m15.json  ← Engine M15 params (per-4H box, 30p SL, fib -0.272 TP, 24h carry)
+│   ├── params-m15.json  ← Engine M15 params (per-4H box, 30p SL, fib -0.272 TP, 24h carry)
+│   └── params-m1.json   ← Engine M1 params (per-15min box, 30p SL, fib -0.272 TP, 24h carry)
 └── src/
     ├── engine.js        ← Engine H1 (Setup-1 intraday, deterministic, no LLM)
     ├── engine-h4.js     ← Engine H4 (weekly breakout, Senin-only, multi-signal)
     ├── engine-m5.js     ← Engine M5 (per-hour box, M5 multi-signal)
-    └── engine-m15.js    ← Engine M15 (per-4H box, carry-forward 24h)
+    │   ├── engine-m15.js    ← Engine M15 (per-4H box, carry-forward 24h)
+    │   └── engine-m1.js     ← Engine M1 (per-15min box, carry-forward 24h)
 ```
 
 ---
@@ -175,11 +198,26 @@ See `docs/method-m5.md` for the full spec with caveats (high OPEN rate, loose SL
 
 See `docs/method-m15.md` for the full spec with per-year breakdown and 2025 anomaly notes.
 
+### Engine M1 — Per-15min Box + Carry-Forward — M1 timeframe
+
+1. **Mark Zone** = first M1 candle of each 15min window (UTC 00:00, 00:15, 00:30, 00:45, ...), high → low. 96 boxes per day.
+2. **Wick crosses zone** (high > zhi or low < zlo). Both-sides wick = skip (spike).
+3. **Confirm 5 M1 candles** (5 min outside zone).
+4. **Wick window 5 M1 candles** (5 min).
+5. **Fibo of breaksolid move**: 0 = breakout extreme, 1 = zone edge.
+6. **Entry** = fib 0.618 = retrace 61.8% from breakout toward zone.
+7. **TP** = fib -0.272 = extension 27.2% beyond breakout (in breakout direction).
+8. **SL = 30 pips fixed** ($3.00).
+9. **Zone carry-forward**: NO (fresh zone per 15min window).
+10. **Signal carry-forward**: YES (signal holds across windows until SL/TP or 24h max from fill).
+
+See `docs/method-m1.md` for the full spec.
+
 ---
 
 ## Engines
 
-`src/engine.js`, `src/engine-h4.js`, `src/engine-m5.js`, and `src/engine-m15.js` are deterministic, no LLM. Read `ohlc/<tf>.json` / `forward/ohlc-<tf>.json`, write `analysis.json` / per-signal results. Tunable parameters loaded from `config/params*.json`.
+`src/engine.js`, `src/engine-h4.js`, `src/engine-m5.js`, `src/engine-m15.js`, and `src/engine-m1.js` are deterministic, no LLM. Read `ohlc/<tf>.json` / `forward/ohlc-<tf>.json`, write `analysis.json` / per-signal results. Tunable parameters loaded from `config/params*.json`.
 
 ```bash
 # Engine H1 CLI
@@ -194,15 +232,20 @@ node src/engine-m5.js chart-data/<case-folder>
 # Engine M15 CLI
 node src/engine-m15.js chart-data/<case-folder>
 
+# Engine M1 CLI
+node src/engine-m1.js chart-data/<case-folder>
+
 # As modules
 const { analyzeCase: analyzeH1 } = require("./src/engine.js");
 const { analyzeCase: analyzeH4 } = require("./src/engine-h4.js");
 const { analyzeCase: analyzeM5 } = require("./src/engine-m5.js");
 const { analyzeCase: analyzeM15 } = require("./src/engine-m15.js");
+const { analyzeCase: analyzeM1 } = require("./src/engine-m1.js");
 analyzeH1(caseDir, { quiet: true });
 analyzeH4(caseDir, { quiet: true });
 analyzeM5(caseDir, { quiet: true });
 analyzeM15(caseDir, { quiet: true });
+analyzeM1(caseDir, { quiet: true });
 ```
 
 All engines are refactored for Rust conversion (clean headers, type-mapping notes, `// TODO(rust):` markers). Logic identical to working copies in `Ghaith-Agent`.
@@ -224,8 +267,9 @@ All engines are refactored for Rust conversion (clean headers, type-mapping note
 | **v2** | **Jun 29** | **M5** | **Carry-forward + 24h max hold. Full backtest 5,622 cases: 2.67M signals, WR 89.99%, NET +8,636,266.2 pips, +4.2 pips EV/trade.** |
 | **v1** | **Jun 30** | **M15** | First M15 spec — per-4H box, 30p SL, fib -0.272 TP. Window-bound 4H. WR 66.71%, NET +5.95M (23% OPEN unresolved). |
 | **v2** | **Jun 30** | **M15** | **Carry-forward 24h. Full backtest 5,622 cases: 1.35M signals, WR 79.22%, NET +5,890,562 pips, +5.83 pips EV/trade. OPEN 1.42%.** |
+| **v1** | **Jun 30** | **M1** | **Per-15min box, 30p SL, fib -0.272 TP, carry-forward 24h. Full backtest 5,622 cases: 20.8M signals, WR 91.29%, NET +24,570,617 pips, +1.72 pips EV/trade. OPEN 0.29%.** |
 
-This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v2 + Engine M15 v2.
+This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v2 + Engine M15 v2 + Engine M1 v1.
 
 ---
 

@@ -414,3 +414,9 @@ impl ParamsM15 {
 - Engine code: `src/engine-m15.js`
 - Final params: `config/params-m15.json`
 - Backtest: 5,622 cases, 1.35M signals, WR 79.22%, NET +5,890,562 pips
+
+### Engine M1
+- Method spec: `docs/method-m1.md` (Per-15min box, carry-forward 24h, Ghaith v1)
+- Engine code: `src/engine-m1.js`
+- Final params: `config/params-m1.json`
+- Backtest: 5,622 cases, 20.8M signals, WR 91.29%, NET +24,570,617 pips
