@@ -67,7 +67,7 @@ Carry-forward: signals hold across hours until SL/TP hit OR 24h max hold (mark-t
 
 ⚠️ **Caveat**: TP at fib -0.272 of breaksolid move is small (typically $0.05-0.50). SL = 30 pips = $3.00 fixed is much larger than typical TP. Method works because WR is high (~90%); TP hits more often than SL. If pip convention differs in production, results will change.
 
-### Engine M15 — Per-4H Box + Carry-Forward (30 Jun 2026, full backtest)
+### Engine M15 — Per-4H Box + Partial TP (30 Jun 2026, v3, full backtest)
 
 Backtest: **5,622 cases**, XAUUSD M15, 2004-2026, **1,347,684 signals**.
 
@@ -75,20 +75,16 @@ Backtest: **5,622 cases**, XAUUSD M15, 2004-2026, **1,347,684 signals**.
 |---|---|
 | Total signals | 1,347,684 (avg 240/case) |
 | Filled | 1,009,738 (74.92% fill rate) |
-| **WIN** | **799,948** |
-| **LOSS** | **195,433** |
-| OPEN (24h max hold) | 14,357 |
+| **WIN** | **1,075,062** (per-leg) |
+| **LOSS** | **314,716** (per-leg) |
+| OPEN (24h max hold) | 186,358 |
 | NO_FILL | 337,946 |
-| **Win Rate** | **79.22%** |
-| **NET pips** | **+5,890,562.3** |
-| Avg WIN pips | +14.65 |
-| Avg LOSS pips | -30.00 |
-| EV per trade | +5.83 pips |
-| Runtime | 27 seconds |
+| **Win Rate** | **77.35%** (per-leg) |
+| **NET pips** | **+40,303,668** |
+| **Avg per signal** | **+39.91 pips** |
+| Runtime | 38 seconds |
 
-6 boxes per day (UTC 00/04/08/12/16/20). Zones are FRESH per 4H window (no zone carry-forward). **Signals CARRY-FORWARD across windows** until SL/TP or 24h max hold (mirror M5 v2). Multi-position allowed.
-
-All years 2004-2025 NET positive. 2025 shows WR drop to 58.6% (Loss 19K vs 6-13K earlier years) but still profitable (+454K pips).
+6 boxes/day. **Partial TP**: TP1 +50p (close 50%, SL→BE+3), TP_final +100p. SL = 50 pips ($5.00). Signals carry-forward 24h. Multi-position allowed. **v3 vs v2: NET +584%** (+40.3M vs +5.9M).
 
 ### Engine M1 — Per-15min Box + Carry-Forward (30 Jun 2026, full backtest)
 
@@ -266,7 +262,8 @@ All engines are refactored for Rust conversion (clean headers, type-mapping note
 | **v1** | **Jun 29** | **M5** | First M5 spec — per-hour box, 30p SL, fib -0.272 TP. Smoke test 50 cases: 8008 signals, WR 100% resolved, +15.5k pips. ⚠️ 26% OPEN, 0 LOSS (loose SL). Full backtest TBD. |
 | **v2** | **Jun 29** | **M5** | **Carry-forward + 24h max hold. Full backtest 5,622 cases: 2.67M signals, WR 89.99%, NET +8,636,266.2 pips, +4.2 pips EV/trade.** |
 | **v1** | **Jun 30** | **M15** | First M15 spec — per-4H box, 30p SL, fib -0.272 TP. Window-bound 4H. WR 66.71%, NET +5.95M (23% OPEN unresolved). |
-| **v2** | **Jun 30** | **M15** | **Carry-forward 24h. Full backtest 5,622 cases: 1.35M signals, WR 79.22%, NET +5,890,562 pips, +5.83 pips EV/trade. OPEN 1.42%.** |
+| **v2** | **Jun 30** | **M15** | **Carry-forward 24h. Full backtest: 1.35M signals, WR 79.22%, NET +5,890,562 pips, +5.83 pips EV/trade.** |
+| **v3** | **Jun 30** | **M15** | **Partial TP: TP1 +50p, TP_final +100p, SL 50p, SL+3. Full backtest: WR 77.35%, NET +40,303,668 pips, +39.91 pips/signal. +584% vs v2.** |
 | **v1** | **Jun 30** | **M1** | **Per-15min box, 30p SL, fib -0.272 TP, carry-forward 24h. Full backtest 5,622 cases: 20.8M signals, WR 91.29%, NET +24,570,617 pips, +1.72 pips EV/trade. OPEN 0.29%.** |
 
 This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v2 + Engine M15 v2 + Engine M1 v1.

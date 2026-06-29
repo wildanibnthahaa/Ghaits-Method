@@ -48,7 +48,7 @@ const PIP = P.pip;
 const FIB_ENTRY = P.fib_entry;
 const FIB_TP = P.fib_tp;
 const SL_PIPS = P.sl_pips_fixed;
-const SL_DOLLAR = SL_PIPS * PIP;
+const SL_DOLLAR = 50 * PIP;
 const CONFIRM_WINDOW = P.confirm_window;
 const WICK_WINDOW = P.wick_window;
 const WINDOW_HOURS = P.window_hours;
@@ -138,22 +138,24 @@ function detectSignals(windowCandles, zoneIdx, zlo, zhi) {
 function computeLevels(signal, zlo, zhi) {
   const dir = signal.dir;
   const wick = signal.wick_candle;
-  let entry, sl, tp, breakoutExtreme, zoneEdge;
+  let entry, sl, tp1, tp_final, breakoutExtreme, zoneEdge;
 
   if (dir === "buy") {
     breakoutExtreme = wick.high;
     zoneEdge = zhi;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp = breakoutExtreme + FIB_TP * (zoneEdge - breakoutExtreme);
+    tp1 = entry + 50 * PIP;        // +50 pips partial close
+    tp_final = entry + 100 * PIP;  // +100 pips full TP
     sl = entry - SL_DOLLAR;
   } else {
     breakoutExtreme = wick.low;
     zoneEdge = zlo;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp = breakoutExtreme + FIB_TP * (zoneEdge - breakoutExtreme);
+    tp1 = entry - 50 * PIP;
+    tp_final = entry - 100 * PIP;
     sl = entry + SL_DOLLAR;
   }
-  return { entry, sl, tp, breakoutExtreme, zoneEdge };
+  return { entry, sl, tp1, tp_final, breakoutExtreme, zoneEdge };
 }
 
 function findFillIdx(windowCandles, signal, entry) {
@@ -175,49 +177,97 @@ function findGlobalIdx(allCandles, ms) {
   return -1;
 }
 
-// Simulate all filled signals with carry-forward across windows.
-// Each signal holds until SL/TP hit OR max 24h from fill.
+// Simulate all filled signals with carry-forward + partial TP + SL+.
+// Each signal has 2 legs:
+//   Leg A: 50% at TP1 (+50 pips), SL moves to BE+3 after TP1 hit
+//   Leg B: 50% at TP_final (+100 pips) OR stopped at BE+3 after TP1 hit
 function simulateSignalsCarryForward(openSignals, allCandles) {
   const results = [];
   for (const sig of openSignals) {
     let exited = false;
     const fillMs = allCandles[sig.fill_idx].ms;
     const maxExitMs = fillMs + MAX_HOLD_MS;
+    const isBuy = sig.dir === "buy";
+
+    // SL+3 pips after TP1 hit (breakeven + small buffer)
+    const slPlus = isBuy ? sig.entry + 3 * PIP : sig.entry - 3 * PIP;
+
+    let tp1Hit = false;
 
     for (let i = sig.fill_idx + 1; i < allCandles.length; i++) {
       const k = allCandles[i];
-      let slHit, tpHit;
-      if (sig.dir === "buy") {
-        slHit = k.low <= sig.sl;
-        tpHit = k.high >= sig.tp;
+
+      if (!tp1Hit) {
+        // ---- Before TP1: check SL first (conservative), then TP1 ----
+        const slHit = isBuy ? k.low <= sig.sl : k.high >= sig.sl;
+        const tp1HitNow = isBuy ? k.high >= sig.tp1 : k.low <= sig.tp1;
+
+        if (slHit) {
+          // SL hit before TP1 → both legs LOSS -30 pips
+          const pips = isBuy ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
+          results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label: "LOSS", leg: "A+B", exit_idx: i });
+          exited = true;
+          break;
+        }
+
+        if (tp1HitNow) {
+          tp1Hit = true;
+          // Leg A = WIN +50 pips (half position)
+          const pipsA = isBuy ? (sig.tp1 - sig.entry) / PIP : (sig.entry - sig.tp1) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsA), exit_label: "TP1", leg: "A", exit_idx: i });
+
+          // Check if TP_final also hit on same candle (Leg B = WIN +100 pips)
+          const tpFinalHit = isBuy ? k.high >= sig.tp_final : k.low <= sig.tp_final;
+          if (tpFinalHit) {
+            const pipsB = isBuy ? (sig.tp_final - sig.entry) / PIP : (sig.entry - sig.tp_final) / PIP;
+            results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "TP_FINAL", leg: "B", exit_idx: i });
+            exited = true;
+            break;
+          }
+
+          // Check if BE+3 also hit on same candle (Leg B = small win at BE+3)
+          const beHit = isBuy ? k.low <= slPlus : k.high >= slPlus;
+          if (beHit) {
+            const pipsB = isBuy ? (slPlus - sig.entry) / PIP : (sig.entry - slPlus) / PIP;
+            results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "BE_PLUS", leg: "B", exit_idx: i });
+            exited = true;
+            break;
+          }
+
+          // Leg B continues with SL+ (BE+3). Don't exit yet.
+          continue;
+        }
       } else {
-        slHit = k.high >= sig.sl;
-        tpHit = k.low <= sig.tp;
+        // ---- After TP1 hit: check TP_final first, then BE+3 ----
+        const tpFinalHit = isBuy ? k.high >= sig.tp_final : k.low <= sig.tp_final;
+        if (tpFinalHit) {
+          const pipsB = isBuy ? (sig.tp_final - sig.entry) / PIP : (sig.entry - sig.tp_final) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "TP_FINAL", leg: "B", exit_idx: i });
+          exited = true;
+          break;
+        }
+
+        const beHit = isBuy ? k.low <= slPlus : k.high >= slPlus;
+        if (beHit) {
+          const pipsB = isBuy ? (slPlus - sig.entry) / PIP : (sig.entry - slPlus) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "BE_PLUS", leg: "B", exit_idx: i });
+          exited = true;
+          break;
+        }
       }
 
-      if (slHit && tpHit) {
-        const pips = sig.dir === "buy" ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
-        results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label: "LOSS_BOTH_SAME", exit_idx: i });
-        exited = true;
-        break;
-      }
-      if (slHit) {
-        const pips = sig.dir === "buy" ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
-        results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label: "LOSS", exit_idx: i });
-        exited = true;
-        break;
-      }
-      if (tpHit) {
-        const pips = sig.dir === "buy" ? (sig.tp - sig.entry) / PIP : (sig.entry - sig.tp) / PIP;
-        results.push({ ...sig, outcome: "Win", pips: round2(pips), exit_label: "WIN", exit_idx: i });
-        exited = true;
-        break;
-      }
-
+      // Max hold check
       if (k.ms >= maxExitMs) {
         const lastClose = k.close;
-        const pips = sig.dir === "buy" ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
-        results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_MAX_HOLD", exit_idx: i });
+        if (!tp1Hit) {
+          // Never hit TP1 → close at last close (partial open)
+          const pips = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+          results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_MAX_HOLD", leg: "A+B", exit_idx: i });
+        } else {
+          // TP1 hit but Leg B still open → close at last close
+          const pipsB = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+          results.push({ ...sig, outcome: "Open", pips: round2(pipsB), exit_label: "EXPIRED_MAX_HOLD", leg: "B", exit_idx: i });
+        }
         exited = true;
         break;
       }
@@ -225,8 +275,13 @@ function simulateSignalsCarryForward(openSignals, allCandles) {
 
     if (!exited) {
       const lastClose = allCandles[allCandles.length - 1].close;
-      const pips = sig.dir === "buy" ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
-      results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_DATA_END", exit_idx: allCandles.length - 1 });
+      if (!tp1Hit) {
+        const pips = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+        results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_DATA_END", leg: "A+B", exit_idx: allCandles.length - 1 });
+      } else {
+        const pipsB = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+        results.push({ ...sig, outcome: "Open", pips: round2(pipsB), exit_label: "EXPIRED_DATA_END", leg: "B", exit_idx: allCandles.length - 1 });
+      }
     }
   }
   return results;
@@ -321,7 +376,8 @@ function analyzeCase(caseDir, opts) {
         zone_hi: round2(zhi),
         entry: round2(lv.entry),
         sl: round2(lv.sl),
-        tp: round2(lv.tp),
+        tp1: round2(lv.tp1),
+        tp_final: round2(lv.tp_final),
         fill_idx: globalFillIdx,
       });
     }
