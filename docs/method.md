@@ -1,6 +1,6 @@
 # H1 Intraday Setup — Method Ghaith v1
 
-**Source:** User teaching session 2026-06-17 (Telegram). Bahlil menjelaskan step-by-step.
+**Source:** User teaching session 2026-06-17 (Telegram). Wildan menjelaskan step-by-step.
 **Status:** DEFINITIF. Ga ubah tanpa ACC eksplisit.
 
 ---
