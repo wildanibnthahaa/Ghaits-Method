@@ -42,21 +42,28 @@ Backtest: **830 signals** across 557 Senin cases (5,622 historical, 2004-2026).
 
 H4 weekly fires 1× per Senin (49.6% of Senin have ≥1 break-solid). Each trade averages 3.6× more pips than H1.
 
-### Engine M5 — Per-Hour Box (29 Jun 2026, smoke test)
+### Engine M5 — Per-Hour Box (29 Jun 2026, full backtest)
 
-Smoke test (50 cases, 7,582 hours processed):
+Backtest: **5,622 cases**, XAUUSD M5, 2004-2026, **2,674,725 signals**.
 
 | Metric | Value |
 |---|---|
-| Active hours (≥1 signal) | 3,308 (43.6%) |
-| Total signals | 8,008 |
-| WIN (TP hit) | 4,164 (52%) |
-| LOSS (SL hit) | 0 ⚠️ |
-| NO_FILL | 1,728 (21.6%) |
-| OPEN (mark-to-market) | 2,116 (26.4%) |
-| NET pips (incl. MTM) | +15,469.6 |
+| Total signals | 2,674,725 (avg 476/case) |
+| Filled | 2,101,663 |
+| **WIN** | **1,881,356** |
+| **LOSS** | **209,214** |
+| OPEN (max 24h hold) | 11,093 |
+| NO_FILL | 573,062 |
+| **Win Rate** | **89.99%** |
+| **NET pips** | **+8,636,266.2** |
+| Avg WIN pips | +8.0 |
+| Avg LOSS pips | -30.0 |
+| EV per trade | +4.2 pips |
+| Runtime | 72 seconds |
 
-⚠️ **Caveats**: 0 LOSS in smoke test because 30-pip SL ($3.00) is loose relative to typical 1-hour M5 move ($1-3). 26% OPEN positions may behave differently if held cross-hour. Full backtest TBD.
+Carry-forward: signals hold across hours until SL/TP hit OR 24h max hold (mark-to-market at expiry). Multi-position allowed (each signal runs independently).
+
+⚠️ **Caveat**: TP at fib -0.272 of breaksolid move is small (typically $0.05-0.50). SL = 30 pips = $3.00 fixed is much larger than typical TP. Method works because WR is high (~90%); TP hits more often than SL. If pip convention differs in production, results will change.
 
 ---
 
@@ -167,8 +174,9 @@ All engines are refactored for Rust conversion (clean headers, type-mapping note
 | **v1** | **Jun 29** | **H4** | First H4 weekly spec — TP from zone-fib (max $1.70). WR 94.28%, NET +54.8k. |
 | **v2** | **Jun 29** | **H4** | **TP from next_swing_fwd (mirror H1 mechanism). WR 95.03%, NET +174.4k.** |
 | **v1** | **Jun 29** | **M5** | First M5 spec — per-hour box, 30p SL, fib -0.272 TP. Smoke test 50 cases: 8008 signals, WR 100% resolved, +15.5k pips. ⚠️ 26% OPEN, 0 LOSS (loose SL). Full backtest TBD. |
+| **v2** | **Jun 29** | **M5** | **Carry-forward + 24h max hold. Full backtest 5,622 cases: 2.67M signals, WR 89.99%, NET +8,636,266.2 pips, +4.2 pips EV/trade.** |
 
-This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v1.
+This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v2.
 
 ---
 

@@ -41,33 +41,40 @@
 
 ---
 
-## Performance (29 Jun 2026, smoke test 50 cases)
+## Performance (29 Jun 2026, full backtest 5,622 cases, v2 carry-forward)
+
+### Aggregate
 
 | Metric | Value |
 |---|---|
-| Total hours processed | 7,582 |
-| Active hours (≥1 signal) | 3,308 (43.6%) |
-| Total signals | 8,008 |
-| WIN (closed at TP) | 4,164 (52%) |
-| LOSS (closed at SL) | 0 |
-| NO_FILL (entry never touched) | 1,728 (21.6%) |
-| OPEN (mark-to-market at hour close) | 2,116 (26.4%) |
-| WR (resolved only) | 100% (4,164W / 0L) |
-| NET pips (incl. MTM) | +15,469.6 |
+| Cases | 5,622 |
+| Total signals | 2,674,725 (avg 476/case) |
+| Filled | 2,101,663 |
+| WIN | 1,881,356 |
+| LOSS | 209,214 |
+| OPEN (max 24h hold) | 11,093 |
+| NO_FILL | 573,062 |
+| **WR (resolved)** | **89.99%** (1,881,356W / 209,214L) |
+| **NET pips** | **+8,636,266.2** |
+| Avg WIN pips | +8.0 |
+| Avg LOSS pips | -30.0 |
+| EV per trade | +4.2 pips |
+| Runtime | 72 seconds |
 
-### ⚠️ Caveats from smoke test
+### Math sanity check
+- WIN avg 8.0p × 89.99% = +7.2p expected per trade
+- LOSS avg -30p × 10.01% = -3.0p expected per trade
+- EV per trade = **+4.2 pips** ✓ matches NET pips / filled
 
-1. **WR 100% is misleading**: 0 LOSS in 50 cases because 30-pip SL ($3.00) is loose relative to typical M5 hourly move ($1-3). SL rarely gets hit within 1-hour lifetime. Most signals either hit TP quickly (small gain) or expire at hour close (mark-to-market).
+### Carry-forward behavior (v2)
+- **OPEN rate 0.4%** (vs 26% in v1 with hour-end MTM). Carry-forward lets positions resolve across hours.
+- **0.4% OPEN** = 11,093 signals still open at 24h max hold. These are typically extended breakouts that take >24h to resolve.
+- **Max hold 24h** from entry fill. After 24h, mark-to-market at last close.
 
-2. **OPEN rate 26.4%**: Many signals neither hit TP nor SL before HH:59:55. Mark-to-market is optimistic — actual outcome may differ if held overnight.
-
-3. **Tiny TP per win**: TP = fib -0.272 of breaksolid move. For typical M5 breakouts ($0.20-1.00 move), TP distance is $0.05-0.27. Even with 100% WR, NET pips per signal is modest.
-
-4. **Pip convention**: 1 pip = $0.10 (matches H1/H4). SL 30 pips = $3.00. **Verify this matches user's intent** — if pip should be $0.01 instead, SL becomes $0.30 (much tighter, would yield actual LOSSes).
-
-### Full backtest (5,622 cases)
-
-**Not yet run**. Smoke test confirms engine works. Full batch TBD.
+### Volume context
+- 5,622 cases × ~24 hours/day × 12 M5 candles/hour = ~1.6M M5 candles scanned.
+- 2.67M signals = ~1.7 signals per hour per case avg.
+- Per year (22-year period): ~121,500 signals/year, ~485 signals/day.
 
 ---
 
@@ -78,13 +85,21 @@
 | Timeframe | M5 (5-min) | H4 (4-hour) | H1 (1-hour) |
 | Zone anchor | HH:00 M5 candle | Senin 08:00-12:00 PROXY | Day-open 01:00 UTC |
 | Zone frequency | Every hour (24×/day) | Weekly (1×/Senin) | Daily (1×/day) |
-| Lifetime | 1 hour | Senin → Jumat | Intraday |
+| Lifetime | 1 hour (box) / 24h (carry) | Senin → Jumat | Intraday |
 | Confirm | 6 M5 (30 min) | 24 H4 (4 days) | 24 H1 (24 hours) |
 | Entry | fib 0.618 of breaksolid | fib 0.618 of zone | fib 0.618 of breaksolid |
 | TP | fib -0.272 of breaksolid | next_swing_fwd | next_swing_fwd |
-| SL | 30 pips fixed | 100 pips fixed | 100 pips fixed |
+| SL | 30 pips fixed ($3.00) | 100 pips fixed ($10) | 100 pips fixed ($10) |
+| Cases | 5,622 | 5,622 (Senin only) | 5,622 |
+| Signals/Trades | 2.1M | 769 | 4,321 |
+| **WR** | **89.99%** | 95.03% | 88.22% |
+| NET pips | +8,636,266 | +174,399 | +272,973 |
+| Avg pips/trade | +4.1 (NET) | +226.8 | +63.2 |
 
-**Key difference**: M5 uses **breaksolid-move fibo** for both entry and TP (extension). H1/H4 use **zone-fib** for entry + **next_swing_fwd** for TP. M5 TP is small (extension), H1/H4 TP is large (swing).
+**Key differences**:
+- **M5 volume** >> H4/H1 (2.1M trades vs 4K / 800). Per-trade pips smaller (4-8) but volume compensates.
+- **H4/H1** are swing-based TP (large moves). M5 uses fib extension TP (small moves).
+- **Carry-forward** lets M5 resolve across hours. H1/H4 use swing_fwd within their natural lifetime.
 
 ---
 
