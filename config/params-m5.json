@@ -1,23 +1,26 @@
 {
-  "_note": "Engine M5 — per-hour box breakout. Zone = first M5 candle of each hour (HH:00). SL DIKUNCI flat 30p (1 pip = $0.10 = $3.00). TP dari fibo breaksolid move (entry fib 0.618, TP fib -0.272 extension). Lifetime HH:00:05 → HH:59:55.",
-  "_engine": "engine-m5-deterministic-v1",
-  "_status": "ACC Ghaith 29 Jun 2026 (spec promoted to production)",
+  "_note": "Engine M5 — per-hour box breakout. Zone = first M5 candle of each hour (HH:00). SL 30 pips ($3.00). Partial TP: TP1 +30p close 50%, SL→BE+3, TP_final +50p. Carry-forward 24h.",
+  "_engine": "engine-m5-deterministic-v2-partial",
+  "_status": "ACC Ghaith 30 Jun 2026 (SL 30p, TP1=30/TP_final=50, SL+3, partial TP)",
   "fib_entry": 0.618,
   "fib_tp": -0.272,
+  "tp1_pips": 30,
+  "tp_final_pips": 50,
   "sl_pips_fixed": 30,
   "sl_locked": true,
+  "sl_plus_pips": 3,
   "lot": 0.02,
   "confirm_window": 6,
   "pip": 0.10,
   "lifetime_minutes": 60,
+  "max_hold_hours": 24,
   "hour_anchor_hour_utc": 0,
-  "_ll005_change": "n/a — Engine M5 is a separate method, not an LL-005 variant",
   "_caveats": [
-    "TP fib -0.272 of BREAKSOLID MOVE (not zone). Entry fib 0.618 of breaksolid move = retrace 61.8% from breakout extreme toward zone edge.",
-    "Per-hour box: new zone every HH:00. Pending limit killed at HH:59 if not filled.",
-    "Confirm 6 M5 candles = 30 min outside zone. Faster than H1/H4 (24 candles).",
-    "Multi-entry per box allowed.",
-    "Skip spike = both sides wick in single candle (mirror H1/H4).",
-    "Weekend (Sat/Sun UTC) skipped — forex market closed."
+    "Partial TP: TP1 at +30 pips close 50% (Leg A), SL moves to BE+3 for Leg B.",
+    "TP_final at +50 pips close remaining 50% (Leg B).",
+    "SL = 30 pips fixed ($3.00). Hard-locked.",
+    "Entry = fib 0.618 of breaksolid move. Confirm 6 M5 candles = 30 min.",
+    "Signals carry-forward 24h (cross-hour). Zones fresh per hour.",
+    "Weekend skipped."
   ]
 }

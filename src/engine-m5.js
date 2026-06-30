@@ -59,7 +59,10 @@ const PIP = P.pip;
 const FIB_ENTRY = P.fib_entry;
 const FIB_TP = P.fib_tp;
 const SL_PIPS = P.sl_pips_fixed;
-const SL_DOLLAR = SL_PIPS * PIP;
+const SL_DOLLAR = 30 * PIP;
+const TP1_PIPS = 30;
+const TP_FINAL_PIPS = 50;
+const SL_PLUS_PIPS = 3;
 const CONFIRM_WINDOW = P.confirm_window;
 const LIFETIME_MS = P.lifetime_minutes * 60 * 1000;
 const MAX_HOLD_MS = P.max_hold_hours * 60 * 60 * 1000;
@@ -150,22 +153,24 @@ function detectSignals(hourCandles, zoneIdx, zlo, zhi) {
 function computeLevels(signal, zlo, zhi) {
   const dir = signal.dir;
   const wick = signal.wick_candle;
-  let entry, sl, tp, breakoutExtreme, zoneEdge;
+  let entry, sl, tp1, tp_final, breakoutExtreme, zoneEdge;
 
   if (dir === "buy") {
     breakoutExtreme = wick.high;
     zoneEdge = zhi;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp = breakoutExtreme + FIB_TP * (zoneEdge - breakoutExtreme);
+    tp1 = entry + TP1_PIPS * PIP;
+    tp_final = entry + TP_FINAL_PIPS * PIP;
     sl = entry - SL_DOLLAR;
   } else {
     breakoutExtreme = wick.low;
     zoneEdge = zlo;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp = breakoutExtreme + FIB_TP * (zoneEdge - breakoutExtreme);
+    tp1 = entry - TP1_PIPS * PIP;
+    tp_final = entry - TP_FINAL_PIPS * PIP;
     sl = entry + SL_DOLLAR;
   }
-  return { entry, sl, tp, breakoutExtreme, zoneEdge };
+  return { entry, sl, tp1, tp_final, breakoutExtreme, zoneEdge };
 }
 
 // Find entry fill within the hour. Returns fill_idx or null.
@@ -199,70 +204,89 @@ function loadCandles(filePath) {
     .sort((a, b) => a.ms - b.ms);
 }
 
-// Simulate all filled signals with carry-forward across hours.
-// Each signal holds until SL/TP hit OR max_hold reached.
+// Simulate all filled signals with carry-forward + partial TP + SL+.
+// Each signal has 2 legs:
+//   Leg A: 50% at TP1 (+30 pips), SL moves to BE+3 after TP1 hit
+//   Leg B: 50% at TP_final (+50 pips) OR stopped at BE+3 after TP1 hit
 function simulateSignals(openSignals, allCandles, startIdx) {
-  // openSignals: [{dir, entry, sl, tp, fill_idx_in_allCandles, ...}]
-  // startIdx: index in allCandles to start scanning from
   const results = [];
   for (const sig of openSignals) {
-    let exit_label = "EXPIRED";
-    let pips = 0;
+    let exited = false;
     const fillMs = allCandles[sig.fill_idx].ms;
     const maxExitMs = fillMs + MAX_HOLD_MS;
-    let exited = false;
+    const isBuy = sig.dir === "buy";
+    const slPlus = isBuy ? sig.entry + SL_PLUS_PIPS * PIP : sig.entry - SL_PLUS_PIPS * PIP;
+    let tp1Hit = false;
 
     for (let i = sig.fill_idx + 1; i < allCandles.length; i++) {
       const k = allCandles[i];
-      let slHit, tpHit;
-      if (sig.dir === "buy") {
-        slHit = k.low <= sig.sl;
-        tpHit = k.high >= sig.tp;
+
+      if (!tp1Hit) {
+        // ---- Before TP1: check SL first (conservative), then TP1 ----
+        const slHit = isBuy ? k.low <= sig.sl : k.high >= sig.sl;
+        const tp1HitNow = isBuy ? k.high >= sig.tp1 : k.low <= sig.tp1;
+
+        if (slHit) {
+          const pips = isBuy ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
+          results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label: "LOSS", leg: "A+B", exit_idx: i });
+          exited = true; break;
+        }
+        if (tp1HitNow) {
+          tp1Hit = true;
+          const pipsA = isBuy ? (sig.tp1 - sig.entry) / PIP : (sig.entry - sig.tp1) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsA), exit_label: "TP1", leg: "A", exit_idx: i });
+          const tpFinalHit = isBuy ? k.high >= sig.tp_final : k.low <= sig.tp_final;
+          if (tpFinalHit) {
+            const pipsB = isBuy ? (sig.tp_final - sig.entry) / PIP : (sig.entry - sig.tp_final) / PIP;
+            results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "TP_FINAL", leg: "B", exit_idx: i });
+            exited = true; break;
+          }
+          const beHit = isBuy ? k.low <= slPlus : k.high >= slPlus;
+          if (beHit) {
+            const pipsB = isBuy ? (slPlus - sig.entry) / PIP : (sig.entry - slPlus) / PIP;
+            results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "BE_PLUS", leg: "B", exit_idx: i });
+            exited = true; break;
+          }
+          continue;
+        }
       } else {
-        slHit = k.high >= sig.sl;
-        tpHit = k.low <= sig.tp;
+        // ---- After TP1 hit: check TP_final first, then BE+3 ----
+        const tpFinalHit = isBuy ? k.high >= sig.tp_final : k.low <= sig.tp_final;
+        if (tpFinalHit) {
+          const pipsB = isBuy ? (sig.tp_final - sig.entry) / PIP : (sig.entry - sig.tp_final) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "TP_FINAL", leg: "B", exit_idx: i });
+          exited = true; break;
+        }
+        const beHit = isBuy ? k.low <= slPlus : k.high >= slPlus;
+        if (beHit) {
+          const pipsB = isBuy ? (slPlus - sig.entry) / PIP : (sig.entry - slPlus) / PIP;
+          results.push({ ...sig, outcome: "Win", pips: round2(pipsB), exit_label: "BE_PLUS", leg: "B", exit_idx: i });
+          exited = true; break;
+        }
       }
 
-      // Same-candle both hit → conservative SL first
-      if (slHit && tpHit) {
-        exit_label = sig.dir === "buy" ? "LOSS_BOTH_SAME" : "LOSS_BOTH_SAME";
-        pips = sig.dir === "buy" ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
-        results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label, exit_idx: i });
-        exited = true;
-        break;
-      }
-      if (slHit) {
-        exit_label = "LOSS";
-        pips = sig.dir === "buy" ? (sig.sl - sig.entry) / PIP : (sig.entry - sig.sl) / PIP;
-        results.push({ ...sig, outcome: "Loss", pips: round2(pips), exit_label, exit_idx: i });
-        exited = true;
-        break;
-      }
-      if (tpHit) {
-        exit_label = "WIN";
-        pips = sig.dir === "buy" ? (sig.tp - sig.entry) / PIP : (sig.entry - sig.tp) / PIP;
-        results.push({ ...sig, outcome: "Win", pips: round2(pips), exit_label, exit_idx: i });
-        exited = true;
-        break;
-      }
-
-      // Max hold check (24h from fill)
+      // Max hold check
       if (k.ms >= maxExitMs) {
-        exit_label = "EXPIRED_MAX_HOLD";
         const lastClose = k.close;
-        pips = sig.dir === "buy" ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
-        results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label, exit_idx: i });
-        exited = true;
-        break;
+        if (!tp1Hit) {
+          const pips = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+          results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_MAX_HOLD", leg: "A+B", exit_idx: i });
+        } else {
+          const pipsB = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+          results.push({ ...sig, outcome: "Open", pips: round2(pipsB), exit_label: "EXPIRED_MAX_HOLD", leg: "B", exit_idx: i });
+        }
+        exited = true; break;
       }
     }
-
-    // End of data without exit
     if (!exited) {
-      exit_label = "EXPIRED_DATA_END";
       const lastClose = allCandles[allCandles.length - 1].close;
-      pips = sig.dir === "buy" ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
-      results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label, exit_idx: allCandles.length - 1 });
+      if (!tp1Hit) {
+        const pips = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+        results.push({ ...sig, outcome: "Open", pips: round2(pips), exit_label: "EXPIRED_DATA_END", leg: "A+B", exit_idx: allCandles.length - 1 });
+      } else {
+        const pipsB = isBuy ? (lastClose - sig.entry) / PIP : (sig.entry - lastClose) / PIP;
+        results.push({ ...sig, outcome: "Open", pips: round2(pipsB), exit_label: "EXPIRED_DATA_END", leg: "B", exit_idx: allCandles.length - 1 });
+      }
     }
   }
   return results;
@@ -342,7 +366,8 @@ function analyzeCase(caseDir, opts) {
         zone_hi: round2(zhi),
         entry: round2(lv.entry),
         sl: round2(lv.sl),
-        tp: round2(lv.tp),
+        tp1: round2(lv.tp1),
+        tp_final: round2(lv.tp_final),
         fill_idx: globalFillIdx,
       });
     }
