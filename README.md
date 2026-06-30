@@ -44,46 +44,39 @@ Backtest: **830 signals** across 557 Senin cases (5,622 historical, 2004-2026).
 
 H4 weekly fires 1× per Senin (49.6% of Senin have ≥1 break-solid). Each trade averages 3.6× more pips than H1.
 
-### Engine M5 — Per-Hour Box (29 Jun 2026, full backtest)
+### Engine M5 — Per-Hour Box + Partial TP (30 Jun 2026, v3, full backtest)
 
-Backtest: **5,622 cases**, XAUUSD M5, 2004-2026, **2,674,725 signals**.
+Backtest: **5,622 cases**, XAUUSD M5, 2004-2026, **2,101,663 filled signals**.
 
 | Metric | Value |
 |---|---|
-| Total signals | 2,674,725 (avg 476/case) |
 | Filled | 2,101,663 |
-| **WIN** | **1,881,356** |
-| **LOSS** | **209,214** |
-| OPEN (max 24h hold) | 11,093 |
-| NO_FILL | 573,062 |
-| **Win Rate** | **89.99%** |
-| **NET pips** | **+8,636,266.2** |
-| Avg WIN pips | +8.0 |
-| Avg LOSS pips | -30.0 |
-| EV per trade | +4.2 pips |
-| Runtime | 72 seconds |
+| **WIN** | **2,534,943** (per-leg) |
+| **LOSS** | **724,734** (per-leg) |
+| OPEN (24h max hold) | 122,623 |
+| **Win Rate** | **77.77%** (per-leg) |
+| **NET pips** | **+54,581,146** |
+| Avg pips/signal | +25.97 |
+| Runtime | 98 seconds |
 
-Carry-forward: signals hold across hours until SL/TP hit OR 24h max hold (mark-to-market at expiry). Multi-position allowed (each signal runs independently).
+Partial TP: TP1 at +30 pips (close 50%, Leg A), SL moves to BE+3. TP_final at +50 pips (Leg B). SL = 30 pips fixed. Carry-forward 24h.
 
-⚠️ **Caveat**: TP at fib -0.272 of breaksolid move is small (typically $0.05-0.50). SL = 30 pips = $3.00 fixed is much larger than typical TP. Method works because WR is high (~90%); TP hits more often than SL. If pip convention differs in production, results will change.
+### Engine M1 — Per-15min Box + Partial TP (30 Jun 2026, v2, full backtest)
 
-### Engine M15 — Per-4H Box + Partial TP (30 Jun 2026, v3, full backtest)
-
-Backtest: **5,622 cases**, XAUUSD M15, 2004-2026, **1,347,684 signals**.
+Backtest: **5,622 cases**, XAUUSD M1, 2004-2026, **14,273,815 filled signals**.
 
 | Metric | Value |
 |---|---|
-| Total signals | 1,347,684 (avg 240/case) |
-| Filled | 1,009,738 (74.92% fill rate) |
-| **WIN** | **1,075,062** (per-leg) |
-| **LOSS** | **314,716** (per-leg) |
-| OPEN (24h max hold) | 186,358 |
-| NO_FILL | 337,946 |
-| **Win Rate** | **77.35%** (per-leg) |
-| **NET pips** | **+40,303,668** |
-| **Avg per signal** | **+39.91 pips** |
-| Runtime | 38 seconds |
+| Filled | 14,273,815 |
+| **WIN** | **15,047,368** (per-leg) |
+| **LOSS** | **6,136,109** (per-leg) |
+| OPEN (24h max hold) | 682,516 |
+| **Win Rate** | **71.03%** (per-leg) |
+| **NET pips** | **+271,670,730** |
+| Avg pips/signal | +19.03 |
+| Runtime | 660 seconds |
 
+Partial TP: TP1 at +30 pips (close 50%, Leg A), SL moves to BE+3. TP_final at +50 pips (Leg B). SL = 30 pips fixed. 96 boxes/day. Carry-forward 24h. ⚠️ Designed for algorithmic execution — spread on M1 could erode edge.
 6 boxes/day. **Partial TP**: TP1 +50p (close 50%, SL→BE+3), TP_final +100p. SL = 50 pips ($5.00). Signals carry-forward 24h. Multi-position allowed. **v3 vs v2: NET +584%** (+40.3M vs +5.9M).
 
 ### Engine M1 — Per-15min Box + Carry-Forward (30 Jun 2026, full backtest)
@@ -122,9 +115,9 @@ Backtest: **5,622 cases**, XAUUSD M1, 2004-2026, **20,819,208 signals**.
 ├── config/
 │   ├── params.json      ← LL-005 final params (SL locked at 100p, fib 0.618)
 │   ├── params-h4.json   ← Engine H4 params (H4-specific: PROXY zone, Friday close)
-│   ├── params-m5.json   ← Engine M5 params (per-hour box, 30p SL, fib -0.272 TP)
-│   ├── params-m15.json  ← Engine M15 params (per-4H box, 30p SL, fib -0.272 TP, 24h carry)
-│   └── params-m1.json   ← Engine M1 params (per-15min box, 30p SL, fib -0.272 TP, 24h carry)
+│   ├── params-m5.json   ← Engine M5 params (per-hour box, partial TP: TP1=30, TP=50, SL=30)
+│   ├── params-m15.json  ← Engine M15 params (per-4H box, partial TP: TP1=50, TP=100, SL=50)
+│   └── params-m1.json   ← Engine M1 params (per-15min box, partial TP: TP1=30, TP=50, SL=30)
 └── src/
     ├── engine.js        ← Engine H1 (Setup-1 intraday, deterministic, no LLM)
     ├── engine-h4.js     ← Engine H4 (weekly breakout, Senin-only, multi-signal)
@@ -265,8 +258,10 @@ All engines are refactored for Rust conversion (clean headers, type-mapping note
 | **v2** | **Jun 30** | **M15** | **Carry-forward 24h. Full backtest: 1.35M signals, WR 79.22%, NET +5,890,562 pips, +5.83 pips EV/trade.** |
 | **v3** | **Jun 30** | **M15** | **Partial TP: TP1 +50p, TP_final +100p, SL 50p, SL+3. Full backtest: WR 77.35%, NET +40,303,668 pips, +39.91 pips/signal. +584% vs v2.** |
 | **v1** | **Jun 30** | **M1** | **Per-15min box, 30p SL, fib -0.272 TP, carry-forward 24h. Full backtest 5,622 cases: 20.8M signals, WR 91.29%, NET +24,570,617 pips, +1.72 pips EV/trade. OPEN 0.29%.** |
+| **v2** | **Jun 30** | **M1** | **Partial TP: TP1 +30p, TP_final +50p, SL 30p, SL+3. Full backtest: 14.3M filled, WR 71.03%, NET +271,670,730 pips, +19.03 pips/signal.** |
+| **v3** | **Jun 30** | **M5** | **Partial TP: TP1 +30p, TP_final +50p, SL 30p, SL+3. Full backtest: 2.1M filled, WR 77.77%, NET +54,581,146 pips, +25.97 pips/signal.** |
 
-This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v2 + Engine M15 v2 + Engine M1 v1.
+This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v3 + Engine M15 v3 + Engine M1 v2. All engines use partial TP.
 
 ---
 
