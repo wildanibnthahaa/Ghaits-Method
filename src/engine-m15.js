@@ -48,7 +48,7 @@ const PIP = P.pip;
 const FIB_ENTRY = P.fib_entry;
 const FIB_TP = P.fib_tp;
 const SL_PIPS = P.sl_pips_fixed;
-const SL_DOLLAR = 50 * PIP;
+const SL_DOLLAR = 30 * PIP;
 const CONFIRM_WINDOW = P.confirm_window;
 const WICK_WINDOW = P.wick_window;
 const WINDOW_HOURS = P.window_hours;
@@ -144,15 +144,15 @@ function computeLevels(signal, zlo, zhi) {
     breakoutExtreme = wick.high;
     zoneEdge = zhi;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp1 = entry + 50 * PIP;        // +50 pips partial close
-    tp_final = entry + 100 * PIP;  // +100 pips full TP
+    tp1 = entry + 30 * PIP;        // +30 pips partial close
+    tp_final = entry + 50 * PIP;   // +50 pips full TP
     sl = entry - SL_DOLLAR;
   } else {
     breakoutExtreme = wick.low;
     zoneEdge = zlo;
     entry = breakoutExtreme + FIB_ENTRY * (zoneEdge - breakoutExtreme);
-    tp1 = entry - 50 * PIP;
-    tp_final = entry - 100 * PIP;
+    tp1 = entry - 30 * PIP;
+    tp_final = entry - 50 * PIP;
     sl = entry + SL_DOLLAR;
   }
   return { entry, sl, tp1, tp_final, breakoutExtreme, zoneEdge };
