@@ -1,10 +1,11 @@
-# Rust Port Guide — Ghaith Engines (H1 + H4 + M5 + M15)
+# Rust Port Guide — Ghaith Engines (H1 + H4 + M5 + M15 + BS-H4)
 
 This document describes how to port all engines in this repo to idiomatic Rust:
 - `src/engine.js` (Engine H1 — Setup-1 Intraday, LL-005)
 - `src/engine-h4.js` (Engine H4 — Weekly breakout, v2 Senin-only)
 - `src/engine-m5.js` (Engine M5 — Per-hour box, v2 carry-forward 24h)
 - `src/engine-m15.js` (Engine M15 — Per-4H box, v2 carry-forward 24h)
+- `src/engine-bs-h4.js` (Engine BS-H4 — Breaksolid H4, wick SL + swing TP)
 
 ## Module layout (proposed)
 
@@ -26,10 +27,12 @@ ghaith-engine/
 │   ├── skip_rules.rs       # rule_matches(), fingerprint signatures (H1)
 │   ├── m5_engine.rs        # Engine M5 logic: per-hour box detection + carry-forward simulate
 │   ├── m15_engine.rs       # Engine M15 logic: per-4H window detection + carry-forward simulate
+│   ├── bs_h4_engine.rs     # Engine BS-H4 logic: breaksolid detection + swing TP simulate
 │   ├── runner_h1.rs        # binary entry point: H1 case folder → analysis.json
 │   ├── runner_h4.rs        # binary entry point: H4 case folder → per-signal results
 │   ├── runner_m5.rs        # binary entry point: M5 case folder → per-signal results
-│   └── runner_m15.rs       # binary entry point: M15 case folder → per-signal results
+│   ├── runner_m15.rs       # binary entry point: M15 case folder → per-signal results
+│   └── runner_bs_h4.rs     # binary entry point: BS-H4 case folder → per-signal results
 └── tests/
     └── fixtures/
         ├── case-2720/      # H1 sample case
@@ -118,6 +121,17 @@ pub struct ParamsM15 {
     pub window_hours: u32,              // 4 (zone window size)
     pub window_anchors_utc: Vec<u32>,   // [0, 4, 8, 12, 16, 20] (6 boxes/day)
     pub max_hold_hours: u32,            // 24 (carry-forward max)
+}
+
+// ===== Engine BS-H4 params (breaksolid, wick SL + swing TP) =====
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParamsBsH4 {
+    pub pip: f64,                       // 0.10 (H4 pip = $0.10)
+    pub buffer_pips: f64,               // 2 (buffer above/below wick for SL)
+    pub swing_period: usize,            // 3 (candles left/right for swing detection)
+    pub max_touch: usize,               // 1 (delete after 1 touch, fresh = 0)
+    pub sl_type: String,                // "wick" (SL from breaksolid candle wick)
+    pub tp_type: String,                // "swing" (TP from nearest swing H4)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +239,12 @@ pub const CONFIRM_WINDOW_M15: usize = 6; // 6 M15 candles = 90 min
 pub const WICK_WINDOW_M15: usize = 16;   // 16 M15 candles = 4 hours (1 window lookback)
 pub const WINDOW_HOURS_M15: u32 = 4;    // zone window size
 pub const MAX_HOLD_HOURS_M15: u32 = 24; // carry-forward max hold
+
+// Engine BS-H4 constants
+pub const PIP_BS_H4: f64 = 0.10;        // XAUUSD H4: 1 pip = $0.10 move
+pub const BUFFER_PIPS_BS_H4: f64 = 2.0; // buffer above/below wick for SL
+pub const SWING_PERIOD_BS_H4: usize = 3; // candles left/right for swing detection
+pub const MAX_TOUCH_BS_H4: usize = 1;    // delete after 1 touch (fresh = 0)
 ```
 
 ## Function-by-function mapping
@@ -256,6 +276,10 @@ pub const MAX_HOLD_HOURS_M15: u32 = 24; // carry-forward max hold
 | H4: `simulateTrade()` | `backtest::simulate_trade_h4()` | TP ladder + same-candle bug fix |
 | M5: `simulateSignals()` | `m5_engine::simulate_signals_carry_forward()` | 24h max hold, multi-position |
 | M15: `simulateSignalsCarryForward()` | `m15_engine::simulate_signals_carry_forward()` | 24h max hold, multi-position |
+| BS-H4: `loadH4Candles()` | `bs_h4_engine::load_h4_candles()` | Load forward/ohlc-240.json |
+| BS-H4: `detectSwings()` | `bs_h4_engine::detect_swings()` | Swing detection, period = 3 |
+| BS-H4: `findNearestSwingAbove/Below()` | `bs_h4_engine::find_nearest_swing()` | Nearest swing after breaksolid |
+| BS-H4: `analyzeCase()` | `runner_bs_h4::analyze_case()` | Side-effecting (read+write) |
 | H1: `detectBias()` | `bias::detect_bias()` | H1 only |
 | H1: GATE-2 logic | `breaksolid::validate()` | H1 only |
 | H1: `ruleMatches()` | `skip_rules::matches()` | H1 only |
@@ -337,6 +361,30 @@ impl ParamsM15 {
         Ok(())
     }
 }
+
+impl ParamsBsH4 {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.pip != 0.10 {
+            return Err("BS-H4 pip must be 0.10".into());
+        }
+        if self.buffer_pips != 2.0 {
+            return Err("BS-H4 buffer_pips must be 2".into());
+        }
+        if self.swing_period != 3 {
+            return Err("BS-H4 swing_period must be 3".into());
+        }
+        if self.max_touch != 1 {
+            return Err("BS-H4 max_touch must be 1".into());
+        }
+        if self.sl_type != "wick" {
+            return Err("BS-H4 sl_type must be 'wick'".into());
+        }
+        if self.tp_type != "swing" {
+            return Err("BS-H4 tp_type must be 'swing'".into());
+        }
+        Ok(())
+    }
+}
 ```
 
 7. **H4 same-candle bug fix**: When both TP1 and TP_final hit on the same candle pre-TP1, classify as `WinFull` (better exit) — NOT `WinPartial`. See `src/engine-h4.js` line ~270.
@@ -414,6 +462,12 @@ impl ParamsM15 {
 - Engine code: `src/engine-m15.js`
 - Final params: `config/params-m15.json`
 - Backtest: 5,622 cases, 1.35M signals, WR 79.22%, NET +5,890,562 pips
+
+### Engine BS-H4
+- Method spec: `docs/method-bs-h4.md` (Breaksolid H4, wick SL + swing TP, Ghaith v1)
+- Engine code: `src/engine-bs-h4.js`
+- Final params: `config/params-bs-h4.json`
+- Backtest: 5,622 cases, 147,484 filled, WR 79.24%, ~12.3M net pips, RR 1:4.39
 
 ### Engine M1
 - Method spec: `docs/method-m1.md` (Per-15min box, carry-forward 24h, Ghaith v1)
