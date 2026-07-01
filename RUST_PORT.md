@@ -8,6 +8,7 @@ This document describes how to port all engines in this repo to idiomatic Rust:
 - `src/engine-bs-h4.js` (Engine BS-H4 — Breaksolid H4, wick SL + swing TP)
 - `src/engine-bs-h1.js` (Engine BS-H1 — Breaksolid H1, wick SL + swing TP)
 - `src/engine-bs-m30.js` (Engine BS-M30 — Breaksolid M30, wick SL + swing TP)
+- `src/engine-bs-m15.js` (Engine BS-M15 — Breaksolid M15, wick SL + swing TP)
 
 ## Module layout (proposed)
 
@@ -32,13 +33,15 @@ ghaith-engine/
 │   ├── bs_h4_engine.rs     # Engine BS-H4 logic: breaksolid detection + swing TP simulate
 │   ├── bs_h1_engine.rs     # Engine BS-H1 logic: breaksolid detection + swing TP simulate
 │   ├── bs_m30_engine.rs    # Engine BS-M30 logic: breaksolid detection + swing TP simulate
+│   ├── bs_m15_engine.rs    # Engine BS-M15 logic: breaksolid detection + swing TP simulate
 │   ├── runner_h1.rs        # binary entry point: H1 case folder → analysis.json
 │   ├── runner_h4.rs        # binary entry point: H4 case folder → per-signal results
 │   ├── runner_m5.rs        # binary entry point: M5 case folder → per-signal results
 │   ├── runner_m15.rs       # binary entry point: M15 case folder → per-signal results
 │   ├── runner_bs_h4.rs     # binary entry point: BS-H4 case folder → per-signal results
 │   ├── runner_bs_h1.rs     # binary entry point: BS-H1 case folder → per-signal results
-│   └── runner_bs_m30.rs    # binary entry point: BS-M30 case folder → per-signal results
+│   ├── runner_bs_m30.rs    # binary entry point: BS-M30 case folder → per-signal results
+│   └── runner_bs_m15.rs    # binary entry point: BS-M15 case folder → per-signal results
 └── tests/
     └── fixtures/
         ├── case-2720/      # H1 sample case
@@ -294,6 +297,10 @@ pub const MAX_TOUCH_BS_H4: usize = 1;    // delete after 1 touch (fresh = 0)
 | BS-M30: `detectSwings()` | `bs_m30_engine::detect_swings()` | Swing detection, period = 3 |
 | BS-M30: `findNearestSwingAbove/Below()` | `bs_m30_engine::find_nearest_swing()` | Nearest swing after breaksolid |
 | BS-M30: `analyzeCase()` | `runner_bs_m30::analyze_case()` | Side-effecting (read+write) |
+| BS-M15: `loadM15Candles()` | `bs_m15_engine::load_m15_candles()` | Load forward/ohlc-15.json |
+| BS-M15: `detectSwings()` | `bs_m15_engine::detect_swings()` | Swing detection, period = 3 |
+| BS-M15: `findNearestSwingAbove/Below()` | `bs_m15_engine::find_nearest_swing()` | Nearest swing after breaksolid |
+| BS-M15: `analyzeCase()` | `runner_bs_m15::analyze_case()` | Side-effecting (read+write) |
 | H1: `detectBias()` | `bias::detect_bias()` | H1 only |
 | H1: GATE-2 logic | `breaksolid::validate()` | H1 only |
 | H1: `ruleMatches()` | `skip_rules::matches()` | H1 only |
@@ -494,6 +501,12 @@ impl ParamsBsH4 {
 - Engine code: `src/engine-bs-m30.js`
 - Final params: `config/params-bs-m30.json`
 - Backtest: 5,622 cases, 1,083,377 filled, WR 85.42%, +24.96M net pips, +23.04 avg pips/trade
+
+### Engine BS-M15
+- Method spec: `docs/method-bs-m15.md` (Breaksolid M15, wick SL + swing TP, Ghaith v1)
+- Engine code: `src/engine-bs-m15.js`
+- Final params: `config/params-bs-m15.json`
+- Backtest: 5,622 cases, 2,205,218 filled, WR 87.43%, +30.55M net pips, +13.85 avg pips/trade
 
 ### Engine M1
 - Method spec: `docs/method-m1.md` (Per-15min box, carry-forward 24h, Ghaith v1)
