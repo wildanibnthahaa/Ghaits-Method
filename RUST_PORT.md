@@ -6,6 +6,7 @@ This document describes how to port all engines in this repo to idiomatic Rust:
 - `src/engine-m5.js` (Engine M5 — Per-hour box, v2 carry-forward 24h)
 - `src/engine-m15.js` (Engine M15 — Per-4H box, v2 carry-forward 24h)
 - `src/engine-bs-h4.js` (Engine BS-H4 — Breaksolid H4, wick SL + swing TP)
+- `src/engine-bs-h1.js` (Engine BS-H1 — Breaksolid H1, wick SL + swing TP)
 
 ## Module layout (proposed)
 
@@ -28,11 +29,13 @@ ghaith-engine/
 │   ├── m5_engine.rs        # Engine M5 logic: per-hour box detection + carry-forward simulate
 │   ├── m15_engine.rs       # Engine M15 logic: per-4H window detection + carry-forward simulate
 │   ├── bs_h4_engine.rs     # Engine BS-H4 logic: breaksolid detection + swing TP simulate
+│   ├── bs_h1_engine.rs     # Engine BS-H1 logic: breaksolid detection + swing TP simulate
 │   ├── runner_h1.rs        # binary entry point: H1 case folder → analysis.json
 │   ├── runner_h4.rs        # binary entry point: H4 case folder → per-signal results
 │   ├── runner_m5.rs        # binary entry point: M5 case folder → per-signal results
 │   ├── runner_m15.rs       # binary entry point: M15 case folder → per-signal results
-│   └── runner_bs_h4.rs     # binary entry point: BS-H4 case folder → per-signal results
+│   ├── runner_bs_h4.rs     # binary entry point: BS-H4 case folder → per-signal results
+│   └── runner_bs_h1.rs     # binary entry point: BS-H1 case folder → per-signal results
 └── tests/
     └── fixtures/
         ├── case-2720/      # H1 sample case
@@ -280,6 +283,10 @@ pub const MAX_TOUCH_BS_H4: usize = 1;    // delete after 1 touch (fresh = 0)
 | BS-H4: `detectSwings()` | `bs_h4_engine::detect_swings()` | Swing detection, period = 3 |
 | BS-H4: `findNearestSwingAbove/Below()` | `bs_h4_engine::find_nearest_swing()` | Nearest swing after breaksolid |
 | BS-H4: `analyzeCase()` | `runner_bs_h4::analyze_case()` | Side-effecting (read+write) |
+| BS-H1: `loadH1Candles()` | `bs_h1_engine::load_h1_candles()` | Load forward/ohlc-60.json |
+| BS-H1: `detectSwings()` | `bs_h1_engine::detect_swings()` | Swing detection, period = 3 |
+| BS-H1: `findNearestSwingAbove/Below()` | `bs_h1_engine::find_nearest_swing()` | Nearest swing after breaksolid |
+| BS-H1: `analyzeCase()` | `runner_bs_h1::analyze_case()` | Side-effecting (read+write) |
 | H1: `detectBias()` | `bias::detect_bias()` | H1 only |
 | H1: GATE-2 logic | `breaksolid::validate()` | H1 only |
 | H1: `ruleMatches()` | `skip_rules::matches()` | H1 only |
@@ -468,6 +475,12 @@ impl ParamsBsH4 {
 - Engine code: `src/engine-bs-h4.js`
 - Final params: `config/params-bs-h4.json`
 - Backtest: 5,622 cases, 147,484 filled, WR 79.24%, ~12.3M net pips, RR 1:4.39
+
+### Engine BS-H1
+- Method spec: `docs/method-bs-h1.md` (Breaksolid H1, wick SL + swing TP, Ghaith v1)
+- Engine code: `src/engine-bs-h1.js`
+- Final params: `config/params-bs-h1.json`
+- Backtest: 5,622 cases, 530,685 filled, WR 82.61%, +20.4M net pips, +38.45 avg pips/trade
 
 ### Engine M1
 - Method spec: `docs/method-m1.md` (Per-15min box, carry-forward 24h, Ghaith v1)

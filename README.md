@@ -7,6 +7,7 @@ Final, clean copy of the **Ghaith trading methods** for XAUUSD:
 - **Engine M15**: Per-4H box breakout on M15 timeframe (ACC 30 Jun 2026)
 - **Engine M1**: Per-15min box breakout on M1 timeframe (ACC 30 Jun 2026)
 - **Engine BS-H4**: Breaksolid H4 (pure breaksolid, wick SL + swing TP, ACC 1 Jul 2026)
+- **Engine BS-H1**: Breaksolid H1 (pure breaksolid, wick SL + swing TP, ACC 1 Jul 2026)
 
 This is the **production method only** — research artifacts, working scripts, and backtest infrastructure live in the separate [`Ghaith-Agent`](https://github.com/wildanibnthahaa/Ghaith-Agent) repo.
 
@@ -113,22 +114,25 @@ Backtest: **5,622 cases**, XAUUSD M1, 2004-2026, **20,819,208 signals**.
 │   ├── method-m5.md     ← Engine M5 per-hour box method spec (M5 box breakout)
 │   ├── method-m15.md    ← Engine M15 per-4H box method spec (M15 box + carry-forward)
 │   ├── method-m1.md     ← Engine M1 per-15min box method spec (M1 box + carry-forward)
-│   └── method-bs-h4.md  ← Engine BS-H4 breaksolid method spec (pure breaksolid)
+│   ├── method-bs-h4.md  ← Engine BS-H4 breaksolid method spec (pure breaksolid)
+│   └── method-bs-h1.md  ← Engine BS-H1 breaksolid method spec (pure breaksolid)
 ├── config/
 │   ├── params.json      ← LL-005 final params (SL locked at 100p, fib 0.618)
 │   ├── params-h4.json   ← Engine H4 params (H4-specific: PROXY zone, Friday close)
 │   ├── params-m5.json   ← Engine M5 params (per-hour box, partial TP: TP1=30, TP=50, SL=30)
 │   ├── params-m15.json  ← Engine M15 params (per-4H box, partial TP: TP1=50, TP=100, SL=50)
 │   ├── params-m1.json   ← Engine M1 params (per-15min box, partial TP: TP1=30, TP=50, SL=30)
-│   └── params-bs-h4.json ← Engine BS-H4 params (breaksolid, wick SL, swing TP)
+│   ├── params-bs-h4.json ← Engine BS-H4 params (breaksolid, wick SL, swing TP)
+│   └── params-bs-h1.json ← Engine BS-H1 params (breaksolid, wick SL, swing TP)
 └── src/
     ├── engine.js        ← Engine H1 (Setup-1 intraday, deterministic, no LLM)
     ├── engine-h4.js     ← Engine H4 (weekly breakout, Senin-only, multi-signal)
     ├── engine-m5.js     ← Engine M5 (per-hour box, M5 multi-signal)
     │   ├── engine-m15.js    ← Engine M15 (per-4H box, carry-forward 24h)
     │   └── engine-m1.js     ← Engine M1 (per-15min box, carry-forward 24h)
-    └── engine-bs-h4.js  ← Engine BS-H4 (breaksolid H4, wick SL + swing TP)
-```
+    │   └── engine-bs-h4.js  ← Engine BS-H4 (breaksolid H4, wick SL + swing TP)
+    │   └── engine-bs-h1.js  ← Engine BS-H1 (breaksolid H1, wick SL + swing TP)
+    ```
 
 ---
 
@@ -225,6 +229,22 @@ Backtest: **5,622 cases**, XAUUSD H4, 2004-2026, **147,484 filled levels**.
 
 Pure breaksolid detection on H4. Wick SL (breaksolid candle wick + 2 pip buffer) + swing TP (nearest H4 swing). Multi-position, no expiry. No zone, no fib entry.
 
+### Engine BS-H1 — Breaksolid H1 (1 Jul 2026, v1, full backtest)
+
+Backtest: **5,622 cases**, XAUUSD H1, 2004-2026, **530,685 filled levels**.
+
+| Metric | Value |
+|---|---|
+| Filled | 530,685 |
+| **WIN** | **438,392** |
+| **LOSS** | **92,291** |
+| Unfilled | 1,410 |
+| **Win Rate** | **82.61%** |
+| **NET pips** | **+20,402,848** |
+| Avg pips/trade | +38.45 |
+
+Pure breaksolid detection on H1. Wick SL (breaksolid candle wick + 2 pip buffer) + swing TP (nearest H1 swing). Multi-position, no expiry. No zone, no fib entry. 3.6x more signals than H4, WR +3.4pp higher.
+
 ### Engine BS-H4 — Breaksolid H4 — H4 timeframe (pure breaksolid)
 
 1. **Detect breaksolid** = H4 close > prev candle HIGH (buy) or < prev candle LOW (sell).
@@ -236,6 +256,18 @@ Pure breaksolid detection on H4. Wick SL (breaksolid candle wick + 2 pip buffer)
 7. **No expiry** — signal holds until SL/TP hit.
 
 See `docs/method-bs-h4.md` for the full spec with caveats.
+
+### Engine BS-H1 — Breaksolid H1 — H1 timeframe (pure breaksolid)
+
+1. **Detect breaksolid** = H1 close > prev candle HIGH (buy) or < prev candle LOW (sell).
+2. **Fresh level** = 0 touch on the broken level (MAX_TOUCH = 1).
+3. **Pending limit** at the broken level (entry = breaksolid level).
+4. **SL** = breaksolid candle wick + 2 pip buffer.
+5. **TP** = nearest swing H1 (structural level, period = 3).
+6. **Multi-position** — multiple signals can be active simultaneously.
+7. **No expiry** — signal holds until SL/TP hit.
+
+See `docs/method-bs-h1.md` for the full spec with caveats.
 
 ---
 
@@ -262,6 +294,9 @@ node src/engine-m1.js chart-data/<case-folder>
 # Engine BS-H4 CLI
 node src/engine-bs-h4.js chart-data/<case-folder>
 
+# Engine BS-H1 CLI
+node src/engine-bs-h1.js chart-data/<case-folder>
+
 # As modules
 const { analyzeCase: analyzeH1 } = require("./src/engine.js");
 const { analyzeCase: analyzeH4 } = require("./src/engine-h4.js");
@@ -269,12 +304,14 @@ const { analyzeCase: analyzeM5 } = require("./src/engine-m5.js");
 const { analyzeCase: analyzeM15 } = require("./src/engine-m15.js");
 const { analyzeCase: analyzeM1 } = require("./src/engine-m1.js");
 const { analyzeCase: analyzeBSH4 } = require("./src/engine-bs-h4.js");
+const { analyzeCase: analyzeBSH1 } = require("./src/engine-bs-h1.js");
 analyzeH1(caseDir, { quiet: true });
 analyzeH4(caseDir, { quiet: true });
 analyzeM5(caseDir, { quiet: true });
 analyzeM15(caseDir, { quiet: true });
 analyzeM1(caseDir, { quiet: true });
 analyzeBSH4(caseDir);
+analyzeBSH1(caseDir);
 ```
 
 All engines are refactored for Rust conversion (clean headers, type-mapping notes, `// TODO(rust):` markers). Logic identical to working copies in `Ghaith-Agent`.
@@ -301,8 +338,9 @@ All engines are refactored for Rust conversion (clean headers, type-mapping note
 | **v2** | **Jun 30** | **M1** | **Partial TP: TP1 +30p, TP_final +50p, SL 30p, SL+3. Full backtest: 14.3M filled, WR 71.03%, NET +271,670,730 pips, +19.03 pips/signal.** |
 || **v3** | **Jun 30** | **M5** | **Partial TP: TP1 +30p, TP_final +50p, SL 30p, SL+3. Full backtest: 2.1M filled, WR 77.77%, NET +54,581,146 pips, +25.97 pips/signal.** ||
 || **v1** | **Jul 1** | **BS-H4** | **Breaksolid H4, wick SL + swing TP. Full backtest: 147,484 filled, WR 79.24%, ~12.3M net pips, ~93.4 avg pips/trade, RR 1:4.39.** ||
+|| **v1** | **Jul 1** | **BS-H1** | **Breaksolid H1, wick SL + swing TP. Full backtest: 530,685 filled, WR 82.61%, +20.4M net pips, +38.45 avg pips/trade.** ||
 
-This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v3 + Engine M15 v3 + Engine M1 v2 + Engine BS-H4 v1.
+This repo = LL-005 (H1) + Engine H4 v2 + Engine M5 v3 + Engine M15 v3 + Engine M1 v2 + Engine BS-H4 v1 + Engine BS-H1 v1.
 
 ---
 
