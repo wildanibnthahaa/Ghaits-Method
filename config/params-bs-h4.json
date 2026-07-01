@@ -1,12 +1,13 @@
 {
   "_note": "Breaksolid H4 engine — pure breaksolid detection, no zone, no fib entry",
-  "_engine": "engine-bs-h4-v1",
-  "_status": "ACC Ghaith 1 Jul 2026 (wick SL + swing TP)",
+  "_engine": "engine-bs-h4-v2",
+  "_status": "ACC Ghaith 2 Jul 2026 (fixed SL 100p + swing TP)",
   "pip": 0.10,
   "buffer_pips": 2,
   "swing_period": 3,
   "max_touch": 1,
-  "sl_type": "wick",
+  "sl_pips": 100,
+  "sl_type": "fixed",
   "tp_type": "swing",
   "_caveats": [
     "Single TF H4 only — no multi-TF confirmation",

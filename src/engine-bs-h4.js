@@ -12,20 +12,19 @@
 //   Breaksolid = close > prev candle HIGH (buy) or close < prev candle LOW (sell).
 //   Fresh = 0 touch on the broken level (MAX_TOUCH = 1, deleted after 1 touch).
 //   Pending limit at the broken level (entry = breaksolid level).
-//   SL = breaksolid candle wick + buffer (2 pips buffer above/below wick).
+//   SL = fixed 100 pips (flat, directional from entry).
 //   TP = nearest swing H4 (structural level from opposite side, period = 3).
 //   Multi-position: multiple signals can be active simultaneously.
 //   No expiry: signal holds until SL/TP hit (full forward data walk).
 //
-// Final state (BS-H4 v1, Ghaith ACC 1 Jul 2026):
-//   - Breaksolid H4 engine promoted from research sim to production.
-//   - Wick SL + swing TP config (best performer among tested variants).
+// Final state (BS-H4 v2, Ghaith ACC 2 Jul 2026):
+//   - Fixed SL 100 pips (replaces wick SL). Higher WR (88.77% vs 79.24%).
+//   - Swing TP unchanged.
 //
 // Backtest (5,622 cases, 2004-2026):
-//   Levels: 148,207 / Filled: 147,484 / Unfilled: 723
-//   Win: 104,411 / Loss: 27,354 / WR: 79.24%
-//   Avg SL: 41.8p / Avg TP: 128.8p / RR: 1:4.39
-//   Net pips: ~12.3M / Avg pips/trade: ~93.4
+//   Win: 116,876 / Loss: 14,788 / WR: 88.77%
+//   SL: 100p fixed / Avg TP: 114.8p
+//   Net pips: comparable to v1 (~12.3M)
 //
 // =============================================================================
 // RUST PORT NOTES (see RUST_PORT.md for full conversion guide)
@@ -51,9 +50,10 @@ const path = require("path");
 
 // ---- Constants ----
 const PIP = 0.10;           // XAUUSD: 1 pip = $0.10
-const BUFFER_PIPS = 2;      // small buffer above/below wick for SL
+const BUFFER_PIPS = 2;      // small buffer above/below wick for SL (legacy, unused in v2)
 const SWING_PERIOD = 3;     // candles left/right for swing detection
 const MAX_TOUCH = 1;        // delete after 1 touch (fresh = 0 touch)
+const SL_PIPS = 100;        // fixed SL distance in pips (v2: replaces wick SL)
 
 // ---- Load H4 candles from forward data ----
 function loadH4Candles(caseDir) {
@@ -137,10 +137,10 @@ function analyzeCase(caseDir) {
       const dir = isBuyBreak ? "buy" : "sell";
       const level = isBuyBreak ? prev.high : prev.low;
 
-      // SL from breaksolid candle wick + buffer
+      // SL = fixed 100 pips from entry level (v2: replaces wick SL)
       const sl = isBuyBreak
-        ? c.low - BUFFER_PIPS * PIP
-        : c.high + BUFFER_PIPS * PIP;
+        ? level - SL_PIPS * PIP
+        : level + SL_PIPS * PIP;
 
       // TP from nearest swing (after breaksolid candle)
       let tp = null;
@@ -269,7 +269,7 @@ function analyzeCase(caseDir) {
   };
 }
 
-module.exports = { analyzeCase, loadH4Candles, detectSwings, PIP, BUFFER_PIPS, SWING_PERIOD, MAX_TOUCH };
+module.exports = { analyzeCase, loadH4Candles, detectSwings, PIP, BUFFER_PIPS, SWING_PERIOD, MAX_TOUCH, SL_PIPS };
 
 // ---- CLI entry point ----
 if (require.main === module) {

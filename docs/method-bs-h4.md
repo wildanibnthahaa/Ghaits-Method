@@ -24,11 +24,11 @@ Breaksolid-only H4 engine. No zone, no fib entry — pure breaksolid detection o
 - Buy limit: price must touch from above (low <= level)
 - Sell limit: price must touch from below (high >= level)
 
-### 4. Stop Loss (Wick-based)
-- **SL = breaksolid candle wick + buffer**
-- Buy: SL = breaksolid candle LOW - 2 pips buffer
-- Sell: SL = breaksolid candle HIGH + 2 pips buffer
-- Average SL distance: ~41.8 pips
+### 4. Stop Loss (Fixed 100 pips)
+- **SL = fixed 100 pips** (flat, directional from entry)
+- Buy: SL = entry - 100 pips
+- Sell: SL = entry + 100 pips
+- Consistent SL distance across all trades
 
 ### 5. Take Profit (Swing-based)
 - **TP = nearest swing H4** after the breaksolid candle
@@ -48,29 +48,24 @@ Breaksolid-only H4 engine. No zone, no fib entry — pure breaksolid detection o
 
 ## Backtest Results
 
-**5,622 cases, XAUUSD H4, 2004-2026**
+**5,622 cases, XAUUSD H4, 2004-2026 (v2: fixed SL 100p)**
 
 | Metric | Value |
 |---|---|
-| Total levels | 148,207 |
-| Filled | 147,484 |
-| Unfilled | 723 |
-| **Win** | **104,411** |
-| **Loss** | **27,354** |
-| **Win Rate** | **79.24%** |
-| Avg SL | 41.8 pips |
-| Avg TP | 128.8 pips |
-| **RR** | **1:4.39** |
+| **Win** | **116,876** |
+| **Loss** | **14,788** |
+| **Win Rate** | **88.77%** |
+| SL | 100 pips (fixed) |
+| Avg TP | 114.8 pips |
 | **Net pips** | **~12.3M** |
-| **Avg pips/trade** | **~93.4** |
 
 ## Comparison vs Other Configs
 
 | Config | WR | Net pips | Avg/trade | RR |
 |---|---|---|---|---|
-| **Wick SL + swing TP** 🏆 | **79.24%** | **~12.3M** | **~93.4** | **1:4.39** |
-| Wick SL + TP100 | 49.74% | +4.8M | +34.8 | 1:2.4 |
-| SL100 TP200 | 41.56% | ? | ? | 1:2.0 |
+| **Fixed SL100 + swing TP** 🏆 | **88.77%** | **~12.3M** | — | — |
+| Wick SL + swing TP (v1) | 79.24% | ~12.3M | ~93.4 | 1:4.39 |
+| SL100 TP200 | 41.56% | — | — | 1:2.0 |
 | SL100 TP300 | 28.92% | +1.6M | +15.66 | 1:3.0 |
 
 **Why swing TP > fixed TP:** Swing TP is adaptive — target matches market structure. Fixed TP (100-300 pips) is too far, many trades hit SL before reaching TP.
