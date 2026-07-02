@@ -1,36 +1,33 @@
 use std::env;
 use std::fs;
 
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15");
         eprintln!("Commands: backtest <case-dir>, batch <data-dir>");
         std::process::exit(1);
     }
-
     let engine = &args[1];
     let command = &args[2];
-
     match engine.as_str() {
         "bs-h4" => dispatch::<BSEngineH4>(command, &args[3..]),
         "bs-h1" => dispatch::<BSEngineH1>(command, &args[3..]),
         "bs-m30" => dispatch::<BSEngineM30>(command, &args[3..]),
-        _ => { eprintln!("Unknown engine: {}. Available: bs-h4, bs-h1, bs-m30", engine); std::process::exit(1); }
+        "bs-m15" => dispatch::<BSEngineM15>(command, &args[3..]),
+        _ => { eprintln!("Unknown engine: {}. Available: bs-h4, bs-h1, bs-m30, bs-m15", engine); std::process::exit(1); }
     }
 }
 
-trait Engine {
-    fn analyze(case_dir: &str) -> Option<BacktestSummary>;
-}
-
+trait Engine { fn analyze(case_dir: &str) -> Option<BacktestSummary>; }
 impl Engine for BSEngineH4 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineH4::analyze(d) } }
 impl Engine for BSEngineH1 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineH1::analyze(d) } }
 impl Engine for BSEngineM30 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM30::analyze(d) } }
+impl Engine for BSEngineM15 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM15::analyze(d) } }
 
 fn dispatch<E: Engine>(cmd: &str, args: &[String]) {
     match cmd {
@@ -54,9 +51,7 @@ fn run_batch<E: Engine>(data_dir: &str) {
         Ok(e) => e,
         Err(e) => { eprintln!("Cannot read directory: {}", e); std::process::exit(1); }
     };
-
-    let mut tw = 0usize; let mut tl = 0usize; let mut to = 0usize; let mut tlev = 0usize; let mut tp = 0.0f64; let mut cnt = 0usize;
-
+    let mut tw=0usize; let mut tl=0usize; let mut to=0usize; let mut tlev=0usize; let mut tp=0.0f64; let mut cnt=0usize;
     for entry in entries.flatten() {
         let name_str = entry.file_name().to_string_lossy().to_string();
         if !name_str.starts_with("case-mtf-") { continue; }
@@ -66,7 +61,6 @@ fn run_batch<E: Engine>(data_dir: &str) {
         }
         if cnt % 1000 == 0 && cnt > 0 { eprintln!("  {}/...", cnt); }
     }
-
     let resolved = tw + tl;
     let wr = if resolved > 0 { tw as f64 / resolved as f64 * 100.0 } else { 0.0 };
     println!("{}", serde_json::to_string_pretty(&BacktestSummary {
