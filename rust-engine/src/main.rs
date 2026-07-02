@@ -1,19 +1,15 @@
 use std::env;
 use std::fs;
-use std::path::Path;
 
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1};
-use ghaith_engine::types::MethodOutput;
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30};
+use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-
-    if args.len() < 2 {
+    if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1");
-        eprintln!("Commands:");
-        eprintln!("  backtest <case-dir>     Run backtest on a case folder");
-        eprintln!("  batch <data-dir>        Run backtest on all cases in directory");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30");
+        eprintln!("Commands: backtest <case-dir>, batch <data-dir>");
         std::process::exit(1);
     }
 
@@ -21,131 +17,60 @@ fn main() {
     let command = &args[2];
 
     match engine.as_str() {
-        "bs-h4" => match command.as_str() {
-            "backtest" => run_backtest::<BSEngineH4>(&args[3..]),
-            "batch" => run_batch::<BSEngineH4>(&args[3..]),
-            _ => unknown_command(command),
-        },
-        "bs-h1" => match command.as_str() {
-            "backtest" => run_backtest::<BSEngineH1>(&args[3..]),
-            "batch" => run_batch::<BSEngineH1>(&args[3..]),
-            _ => unknown_command(command),
-        },
-        _ => {
-            eprintln!("Unknown engine: {}", engine);
-            eprintln!("Available: bs-h4, bs-h1");
-            std::process::exit(1);
-        }
+        "bs-h4" => dispatch::<BSEngineH4>(command, &args[3..]),
+        "bs-h1" => dispatch::<BSEngineH1>(command, &args[3..]),
+        "bs-m30" => dispatch::<BSEngineM30>(command, &args[3..]),
+        _ => { eprintln!("Unknown engine: {}. Available: bs-h4, bs-h1, bs-m30", engine); std::process::exit(1); }
     }
 }
 
 trait Engine {
-    fn analyze(case_dir: &str) -> Option<ghaith_engine::types::BacktestSummary>;
+    fn analyze(case_dir: &str) -> Option<BacktestSummary>;
 }
 
-impl Engine for BSEngineH4 {
-    fn analyze(case_dir: &str) -> Option<ghaith_engine::types::BacktestSummary> {
-        BSEngineH4::analyze(case_dir)
-    }
-}
+impl Engine for BSEngineH4 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineH4::analyze(d) } }
+impl Engine for BSEngineH1 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineH1::analyze(d) } }
+impl Engine for BSEngineM30 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM30::analyze(d) } }
 
-impl Engine for BSEngineH1 {
-    fn analyze(case_dir: &str) -> Option<ghaith_engine::types::BacktestSummary> {
-        BSEngineH1::analyze(case_dir)
-    }
-}
-
-fn run_backtest<E: Engine>(args: &[String]) {
-    if args.is_empty() {
-        eprintln!("Usage: ghaith-engine <engine> backtest <case-dir>");
-        std::process::exit(1);
-    }
-    let case_dir = &args[0];
-    match E::analyze(case_dir) {
-        Some(summary) => {
-            println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+fn dispatch<E: Engine>(cmd: &str, args: &[String]) {
+    match cmd {
+        "backtest" => {
+            if args.is_empty() { eprintln!("Usage: ghaith-engine <engine> backtest <case-dir>"); std::process::exit(1); }
+            match E::analyze(&args[0]) {
+                Some(s) => println!("{}", serde_json::to_string_pretty(&s).unwrap()),
+                None => { eprintln!("No data or too few candles in {}", args[0]); std::process::exit(1); }
+            }
         }
-        None => {
-            eprintln!("No data or too few candles in {}", case_dir);
-            std::process::exit(1);
+        "batch" => {
+            if args.is_empty() { eprintln!("Usage: ghaith-engine <engine> batch <data-dir>"); std::process::exit(1); }
+            run_batch::<E>(&args[0]);
         }
+        _ => { eprintln!("Unknown command: {}. Available: backtest, batch", cmd); std::process::exit(1); }
     }
 }
 
-fn run_batch<E: Engine>(args: &[String]) {
-    if args.is_empty() {
-        eprintln!("Usage: ghaith-engine <engine> batch <data-dir>");
-        std::process::exit(1);
-    }
-    let data_dir = &args[0];
+fn run_batch<E: Engine>(data_dir: &str) {
     let entries = match fs::read_dir(data_dir) {
         Ok(e) => e,
-        Err(e) => {
-            eprintln!("Cannot read directory: {}", e);
-            std::process::exit(1);
-        }
+        Err(e) => { eprintln!("Cannot read directory: {}", e); std::process::exit(1); }
     };
 
-    let mut total_win = 0;
-    let mut total_loss = 0;
-    let mut total_open = 0;
-    let mut total_levels = 0;
-    let mut total_pips = 0.0;
-    let mut count = 0;
+    let mut tw = 0usize; let mut tl = 0usize; let mut to = 0usize; let mut tlev = 0usize; let mut tp = 0.0f64; let mut cnt = 0usize;
 
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if !name_str.starts_with("case-mtf-") {
-            continue;
+        let name_str = entry.file_name().to_string_lossy().to_string();
+        if !name_str.starts_with("case-mtf-") { continue; }
+        let case_path = entry.path().to_string_lossy().to_string();
+        if let Some(s) = E::analyze(&case_path) {
+            tlev += s.total_levels; tw += s.win; tl += s.loss; to += s.open; tp += s.net_pips; cnt += 1;
         }
-
-        let case_dir = entry.path();
-        let case_path = case_dir.to_string_lossy();
-
-        if let Some(summary) = E::analyze(&case_path) {
-            total_levels += summary.total_levels;
-            total_win += summary.win;
-            total_loss += summary.loss;
-            total_open += summary.open;
-            total_pips += summary.net_pips;
-            count += 1;
-        }
-
-        if count % 1000 == 0 && count > 0 {
-            eprintln!("  {}/...", count);
-        }
+        if cnt % 1000 == 0 && cnt > 0 { eprintln!("  {}/...", cnt); }
     }
 
-    let resolved = total_win + total_loss;
-    let win_rate = if resolved > 0 {
-        (total_win as f64 / resolved as f64) * 100.0
-    } else {
-        0.0
-    };
-
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&ghaith_engine::types::BacktestSummary {
-            total_levels,
-            filled: resolved,
-            win: total_win,
-            loss: total_loss,
-            open: total_open,
-            win_rate,
-            net_pips: total_pips,
-            avg_pips: if resolved > 0 {
-                total_pips / resolved as f64
-            } else {
-                0.0
-            },
-        })
-        .unwrap()
-    );
-}
-
-fn unknown_command(cmd: &str) {
-    eprintln!("Unknown command: {}", cmd);
-    eprintln!("Available: backtest, batch");
-    std::process::exit(1);
+    let resolved = tw + tl;
+    let wr = if resolved > 0 { tw as f64 / resolved as f64 * 100.0 } else { 0.0 };
+    println!("{}", serde_json::to_string_pretty(&BacktestSummary {
+        total_levels: tlev, filled: resolved, win: tw, loss: tl, open: to,
+        win_rate: wr, net_pips: tp, avg_pips: if resolved > 0 { tp / resolved as f64 } else { 0.0 },
+    }).unwrap());
 }
