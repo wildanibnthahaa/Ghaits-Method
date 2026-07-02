@@ -1,13 +1,13 @@
 use std::env;
 use std::fs;
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box");
         std::process::exit(1);
     }
     let engine = &args[1];
@@ -21,6 +21,7 @@ fn main() {
         "h4-weekly" => dispatch_h4_weekly(command, &args[3..]),
         "m5-box" => dispatch_m5(command, &args[3..]),
         "m15-box" => dispatch_m15(command, &args[3..]),
+        "m1-box" => dispatch_m1(command, &args[3..]),
         _ => { eprintln!("Unknown engine: {}", engine); std::process::exit(1); }
     }
 }
@@ -102,6 +103,83 @@ fn run_m5_batch(data_dir: &str) {
     let mut tw=0usize; let mut tl=0usize; let mut to=0usize; let mut tp=0.0f64; let mut cnt=0usize;
     for entry in entries.flatten() { if !entry.file_name().to_string_lossy().starts_with("case-mtf-") { continue; } if let Some(output) = M5Box::analyze(&entry.path().to_string_lossy()) { for t in &output.trades { match t.outcome.as_str() { "Win" => { tw += 1; tp += t.pips; } "Loss" => { tl += 1; tp += t.pips; } _ => { to += 1; } } } cnt += 1; } if cnt % 1000 == 0 && cnt > 0 { eprintln!("  {}/...", cnt); } }
     let resolved = tw + tl; let wr = if resolved > 0 { tw as f64 / resolved as f64 * 100.0 } else { 0.0 };
+    println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "win": tw, "loss": tl, "open": to, "filled": resolved, "wr": format!("{:.2}%", wr), "net_pips": tp as i64, "avg_pips": if resolved > 0 { tp / resolved as f64 } else { 0.0 } }).to_string().replace("\"", "\"")).unwrap());
+}
+
+fn dispatch_m1(cmd: &str, args: &[String]) {
+    match cmd {
+        "backtest" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine m1-box backtest <case-dir>");
+                std::process::exit(1);
+            }
+            match M1Box::analyze(&args[0]) {
+                Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+                None => {
+                    eprintln!("No data in {}", args[0]);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "batch" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine m1-box batch <data-dir>");
+                std::process::exit(1);
+            }
+            run_m1_batch(&args[0]);
+        }
+        _ => {
+            eprintln!("Unknown command: {}. Available: backtest, batch", cmd);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run_m1_batch(data_dir: &str) {
+    let entries = match fs::read_dir(data_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Cannot read directory: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let mut tw = 0usize;
+    let mut tl = 0usize;
+    let mut to = 0usize;
+    let mut tp = 0.0f64;
+    let mut cnt = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("case-mtf-") {
+            continue;
+        }
+        if let Some(output) = M1Box::analyze(&entry.path().to_string_lossy()) {
+            for t in &output.trades {
+                match t.outcome.as_str() {
+                    "Win" => {
+                        tw += 1;
+                        tp += t.pips;
+                    }
+                    "Loss" => {
+                        tl += 1;
+                        tp += t.pips;
+                    }
+                    _ => {
+                        to += 1;
+                    }
+                }
+            }
+            cnt += 1;
+        }
+        if cnt % 1000 == 0 && cnt > 0 {
+            eprintln!("  {}/...", cnt);
+        }
+    }
+    let resolved = tw + tl;
+    let wr = if resolved > 0 {
+        tw as f64 / resolved as f64 * 100.0
+    } else {
+        0.0
+    };
     println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "win": tw, "loss": tl, "open": to, "filled": resolved, "wr": format!("{:.2}%", wr), "net_pips": tp as i64, "avg_pips": if resolved > 0 { tp / resolved as f64 } else { 0.0 } }).to_string().replace("\"", "\"")).unwrap());
 }
 
