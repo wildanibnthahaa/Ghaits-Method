@@ -1,13 +1,13 @@
 use std::env;
 use std::fs;
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, Setup1Engine};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1");
         std::process::exit(1);
     }
     let engine = &args[1];
@@ -22,6 +22,7 @@ fn main() {
         "m5-box" => dispatch_m5(command, &args[3..]),
         "m15-box" => dispatch_m15(command, &args[3..]),
         "m1-box" => dispatch_m1(command, &args[3..]),
+        "setup1" => dispatch_setup1(command, &args[3..]),
         _ => { eprintln!("Unknown engine: {}", engine); std::process::exit(1); }
     }
 }
@@ -189,4 +190,86 @@ fn run_m15_batch(data_dir: &str) {
     for entry in entries.flatten() { if !entry.file_name().to_string_lossy().starts_with("case-mtf-") { continue; } if let Some(output) = M15Box::analyze(&entry.path().to_string_lossy()) { for t in &output.trades { match t.outcome.as_str() { "Win" => { tw += 1; tp += t.pips; } "Loss" => { tl += 1; tp += t.pips; } _ => { to += 1; } } } cnt += 1; } if cnt % 1000 == 0 && cnt > 0 { eprintln!("  {}/...", cnt); } }
     let resolved = tw + tl; let wr = if resolved > 0 { tw as f64 / resolved as f64 * 100.0 } else { 0.0 };
     println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "win": tw, "loss": tl, "open": to, "filled": resolved, "wr": format!("{:.2}%", wr), "net_pips": tp as i64, "avg_pips": if resolved > 0 { tp / resolved as f64 } else { 0.0 } }).to_string().replace("\"", "\"")).unwrap());
+}
+
+fn dispatch_setup1(cmd: &str, args: &[String]) {
+    match cmd {
+        "signal" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine setup1 signal <case-dir>");
+                std::process::exit(1);
+            }
+            match Setup1Engine::analyze(&args[0]) {
+                Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+                None => {
+                    eprintln!("No data in {}", args[0]);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "batch" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine setup1 batch <data-dir>");
+                std::process::exit(1);
+            }
+            run_setup1_batch(&args[0]);
+        }
+        _ => {
+            eprintln!("Unknown command: {}. Available: signal, batch", cmd);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run_setup1_batch(data_dir: &str) {
+    let entries = match fs::read_dir(data_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Cannot read directory: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let mut trade_count = 0usize;
+    let mut wait_count = 0usize;
+    let mut total_plans = 0usize;
+    let mut e1_count = 0usize;
+    let mut e2_count = 0usize;
+    let mut cnt = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("case-mtf-") {
+            continue;
+        }
+        if let Some(output) = Setup1Engine::analyze(&entry.path().to_string_lossy()) {
+            if output.final_decision == "TRADE" {
+                trade_count += 1;
+                total_plans += output.entry_plans.len();
+                for p in &output.entry_plans {
+                    if p.entry_id == "e1" { e1_count += 1; }
+                    else { e2_count += 1; }
+                }
+            } else {
+                wait_count += 1;
+            }
+            cnt += 1;
+        }
+        if cnt % 1000 == 0 && cnt > 0 {
+            eprintln!("  {}/...", cnt);
+        }
+    }
+    let trade_rate = if cnt > 0 { trade_count as f64 / cnt as f64 * 100.0 } else { 0.0 };
+    let avg_plans = if trade_count > 0 { total_plans as f64 / trade_count as f64 } else { 0.0 };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "total_cases": cnt,
+            "trade": trade_count,
+            "wait": wait_count,
+            "trade_rate": format!("{:.2}%", trade_rate),
+            "total_entry_plans": total_plans,
+            "e1_plans": e1_count,
+            "e2_plans": e2_count,
+            "avg_plans_per_trade": format!("{:.2}", avg_plans),
+        }))
+        .unwrap()
+    );
 }
