@@ -1,13 +1,13 @@
 use std::env;
 use std::fs;
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, NakamaEngine, Setup1Engine};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, NakamaEngine, OneForAll, Setup1Engine};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1, nakama");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1, nakama, oneforall");
         std::process::exit(1);
     }
     let engine = &args[1];
@@ -31,6 +31,7 @@ fn main() {
             }
             dispatch_nakama(&args[2], &args[3], &args[4..]);
         }
+        "oneforall" => dispatch_oneforall(command, &args[3..]),
         _ => { eprintln!("Unknown engine: {}", engine); std::process::exit(1); }
     }
 }
@@ -436,4 +437,73 @@ fn run_nakama_batch(data_dir: &str, tf: &str) {
             );
         }
     }
+}
+
+fn dispatch_oneforall(cmd: &str, args: &[String]) {
+    match cmd {
+        "signal" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine oneforall signal <case-dir>");
+                std::process::exit(1);
+            }
+            match OneForAll::analyze_all(&args[0]) {
+                Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+                None => {
+                    eprintln!("No data in {}", args[0]);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "batch" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine oneforall batch <data-dir>");
+                std::process::exit(1);
+            }
+            run_oneforall_batch(&args[0]);
+        }
+        _ => {
+            eprintln!("Unknown command: {}. Available: signal, batch", cmd);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run_oneforall_batch(data_dir: &str) {
+    let entries = match fs::read_dir(data_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Cannot read directory: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let mut drstone_total = 0usize;
+    let mut nakama_total = 0usize;
+    let mut cnt = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("case-mtf-") {
+            continue;
+        }
+        if let Some(output) = OneForAll::analyze_all(&entry.path().to_string_lossy()) {
+            if let Some(ref ds) = output.drstone {
+                drstone_total += ds.total_signals;
+            }
+            nakama_total += output.total_signals.saturating_sub(
+                output.drstone.as_ref().map(|d| d.total_signals).unwrap_or(0),
+            );
+            cnt += 1;
+        }
+        if cnt % 1000 == 0 && cnt > 0 {
+            eprintln!("  {}/...", cnt);
+        }
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "total_cases": cnt,
+            "drstone_signals": drstone_total,
+            "nakama_signals": nakama_total,
+            "combined_signals": drstone_total + nakama_total,
+        }))
+        .unwrap()
+    );
 }

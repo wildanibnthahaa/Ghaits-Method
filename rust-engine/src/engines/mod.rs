@@ -8,6 +8,7 @@ pub mod m5_box;
 pub mod m15_box;
 pub mod m1_box;
 pub mod nakama;
+pub mod oneforall;
 pub mod setup1;
 
 pub use bs_h4::BSEngineH4;
@@ -20,4 +21,5 @@ pub use m5_box::M5Box;
 pub use m15_box::M15Box;
 pub use m1_box::M1Box;
 pub use nakama::NakamaEngine;
+pub use oneforall::OneForAll;
 pub use setup1::Setup1Engine;
