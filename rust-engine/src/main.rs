@@ -1,13 +1,13 @@
 use std::env;
 use std::fs;
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, Setup1Engine};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, NakamaEngine, Setup1Engine};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1, nakama");
         std::process::exit(1);
     }
     let engine = &args[1];
@@ -23,6 +23,14 @@ fn main() {
         "m15-box" => dispatch_m15(command, &args[3..]),
         "m1-box" => dispatch_m1(command, &args[3..]),
         "setup1" => dispatch_setup1(command, &args[3..]),
+        "nakama" => {
+            if args.len() < 4 {
+                eprintln!("Usage: ghaith-engine nakama <tf> <command> <dir>");
+                eprintln!("TFs: h4, h1, m15, m5, m1");
+                std::process::exit(1);
+            }
+            dispatch_nakama(&args[2], &args[3], &args[4..]);
+        }
         _ => { eprintln!("Unknown engine: {}", engine); std::process::exit(1); }
     }
 }
@@ -272,4 +280,160 @@ fn run_setup1_batch(data_dir: &str) {
         }))
         .unwrap()
     );
+}
+
+fn dispatch_nakama(tf: &str, cmd: &str, args: &[String]) {
+    match cmd {
+        "backtest" | "signal" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine nakama {} {} <case-dir>", tf, cmd);
+                std::process::exit(1);
+            }
+            match NakamaEngine::analyze(&args[0], tf) {
+                Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+                None => {
+                    eprintln!("No data in {}", args[0]);
+                    std::process::exit(1);
+                }
+            }
+        }
+        "batch" => {
+            if args.is_empty() {
+                eprintln!("Usage: ghaith-engine nakama {} batch <data-dir>", tf);
+                std::process::exit(1);
+            }
+            run_nakama_batch(&args[0], tf);
+        }
+        _ => {
+            eprintln!("Unknown command: {}. Available: backtest/signal, batch", cmd);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run_nakama_batch(data_dir: &str, tf: &str) {
+    let entries = match fs::read_dir(data_dir) {
+        Ok(e) => e,
+        Err(e) => {
+            eprintln!("Cannot read directory: {}", e);
+            std::process::exit(1);
+        }
+    };
+    let mut tw = 0usize;
+    let mut tl = 0usize;
+    let mut to = 0usize;
+    let mut tlev = 0usize;
+    let mut tp = 0.0f64;
+    let mut cnt = 0usize;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("case-mtf-") {
+            continue;
+        }
+        let case_path = entry.path().to_string_lossy().to_string();
+        if let Some(output) = NakamaEngine::analyze(&case_path, tf) {
+            match tf {
+                "h4" => {
+                    if let Some(signals) = output["signals"].as_array() {
+                        for s in signals {
+                            match s["outcome"].as_str().unwrap_or("") {
+                                "WinFull" | "WinPartial" => {
+                                    tw += 1;
+                                    tp += s["net_pips"].as_f64().unwrap_or(0.0);
+                                }
+                                "Loss" => {
+                                    tl += 1;
+                                    tp += s["net_pips"].as_f64().unwrap_or(0.0);
+                                }
+                                "NoFill" | "NoSwing" => {}
+                                _ => {
+                                    to += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                "h1" => {
+                    if output["final_decision"].as_str() == Some("TRADE") {
+                        tw += 1;
+                        if let Some(plans) = output["entry_plans"].as_array() {
+                            tlev += plans.len();
+                        }
+                    } else {
+                        tl += 1;
+                    }
+                }
+                "m15" | "m5" | "m1" => {
+                    if let Some(trades) = output["trades"].as_array() {
+                        for t in trades {
+                            match t["outcome"].as_str().unwrap_or("") {
+                                "Win" => {
+                                    tw += 1;
+                                    tp += t["pips"].as_f64().unwrap_or(0.0);
+                                }
+                                "Loss" => {
+                                    tl += 1;
+                                    tp += t["pips"].as_f64().unwrap_or(0.0);
+                                }
+                                _ => {
+                                    to += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            cnt += 1;
+        }
+        if cnt % 1000 == 0 && cnt > 0 {
+            eprintln!("  {}/...", cnt);
+        }
+    }
+    match tf {
+        "h1" => {
+            let trade_rate = if cnt > 0 {
+                tw as f64 / cnt as f64 * 100.0
+            } else {
+                0.0
+            };
+            let avg_plans = if tw > 0 {
+                tlev as f64 / tw as f64
+            } else {
+                0.0
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "total_cases": cnt,
+                    "trade": tw,
+                    "wait": tl,
+                    "trade_rate": format!("{:.2}%", trade_rate),
+                    "total_entry_plans": tlev,
+                    "avg_plans_per_trade": format!("{:.2}", avg_plans),
+                }))
+                .unwrap()
+            );
+        }
+        _ => {
+            let resolved = tw + tl;
+            let wr = if resolved > 0 {
+                tw as f64 / resolved as f64 * 100.0
+            } else {
+                0.0
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "win": tw,
+                    "loss": tl,
+                    "open": to,
+                    "filled": resolved,
+                    "wr": format!("{:.2}%", wr),
+                    "net_pips": tp as i64,
+                    "avg_pips": if resolved > 0 { tp / resolved as f64 } else { 0.0 },
+                }))
+                .unwrap()
+            );
+        }
+    }
 }
