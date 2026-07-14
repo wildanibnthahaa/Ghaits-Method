@@ -1,13 +1,13 @@
 use std::env;
 use std::fs;
-use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, DrStone, H4Weekly, M5Box, M15Box, M1Box, NakamaEngine, OneForAll, Setup1Engine};
+use ghaith_engine::engines::{BSEngineH4, BSEngineH1, BSEngineM30, BSEngineM15, BSEngineM5, BSEngineM1, DrStone, H4Weekly, M5Box, M15Box, M1Box, NakamaEngine, OneForAll, Setup1Engine};
 use ghaith_engine::types::BacktestSummary;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!("Usage: ghaith-engine <engine> <command> [args]");
-        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1, nakama, oneforall");
+        eprintln!("Engines: bs-h4, bs-h1, bs-m30, bs-m15, bs-m5, bs-m1, drstone, h4-weekly, m5-box, m15-box, m1-box, setup1, nakama, oneforall");
         std::process::exit(1);
     }
     let engine = &args[1];
@@ -17,6 +17,8 @@ fn main() {
         "bs-h1" => dispatch::<BSEngineH1>(command, &args[3..]),
         "bs-m30" => dispatch::<BSEngineM30>(command, &args[3..]),
         "bs-m15" => dispatch::<BSEngineM15>(command, &args[3..]),
+        "bs-m5" => dispatch::<BSEngineM5>(command, &args[3..]),
+        "bs-m1" => dispatch::<BSEngineM1>(command, &args[3..]),
         "drstone" => dispatch_drstone(command, &args[3..]),
         "h4-weekly" => dispatch_h4_weekly(command, &args[3..]),
         "m5-box" => dispatch_m5(command, &args[3..]),
@@ -41,6 +43,8 @@ impl Engine for BSEngineH4 { fn analyze(d: &str) -> Option<BacktestSummary> { BS
 impl Engine for BSEngineH1 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineH1::analyze(d) } }
 impl Engine for BSEngineM30 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM30::analyze(d) } }
 impl Engine for BSEngineM15 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM15::analyze(d) } }
+impl Engine for BSEngineM5 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM5::analyze(d) } }
+impl Engine for BSEngineM1 { fn analyze(d: &str) -> Option<BacktestSummary> { BSEngineM1::analyze(d) } }
 
 fn dispatch<E: Engine>(cmd: &str, args: &[String]) {
     match cmd {
@@ -53,9 +57,20 @@ fn dispatch<E: Engine>(cmd: &str, args: &[String]) {
 fn dispatch_drstone(cmd: &str, args: &[String]) {
     match cmd {
         "signal" => { if args.is_empty() { eprintln!("Usage: ghaith-engine drstone signal <case-dir>"); std::process::exit(1); } match DrStone::analyze_all(&args[0]) { Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()), None => { eprintln!("No data in {}", args[0]); std::process::exit(1); } } }
+        "single" => {
+            if args.len() < 2 {
+                eprintln!("Usage: ghaith-engine drstone single <tf> <case-dir>");
+                eprintln!("TFs: H4, H1, M30, M15, M5, M1");
+                std::process::exit(1);
+            }
+            match DrStone::analyze_single(&args[1], &args[0]) {
+                Some(output) => println!("{}", serde_json::to_string_pretty(&output).unwrap()),
+                None => { eprintln!("No data for TF {} in {}", args[0], args[1]); std::process::exit(1); }
+            }
+        }
         "backtest" => { if args.is_empty() { eprintln!("Usage: ghaith-engine drstone backtest <case-dir>"); std::process::exit(1); } match DrStone::backtest_all(&args[0]) { Some(results) => println!("{}", serde_json::to_string_pretty(&results).unwrap()), None => { eprintln!("No data in {}", args[0]); std::process::exit(1); } } }
         "batch" => { if args.is_empty() { eprintln!("Usage: ghaith-engine drstone batch <data-dir>"); std::process::exit(1); } run_drstone_batch(&args[0]); }
-        _ => { eprintln!("Unknown command: {}. Available: signal, backtest, batch", cmd); std::process::exit(1); }
+        _ => { eprintln!("Unknown command: {}. Available: signal, single, backtest, batch", cmd); std::process::exit(1); }
     }
 }
 

@@ -39,6 +39,14 @@ impl DrStone {
             total_signals += result.signal_count;
             engines.insert("M15".to_string(), result);
         }
+        if let Some(result) = Self::analyze_m5(case_dir) {
+            total_signals += result.signal_count;
+            engines.insert("M5".to_string(), result);
+        }
+        if let Some(result) = Self::analyze_m1(case_dir) {
+            total_signals += result.signal_count;
+            engines.insert("M1".to_string(), result);
+        }
 
         Some(DrStoneOutput {
             engines,
@@ -87,6 +95,51 @@ impl DrStone {
         })
     }
 
+    pub fn analyze_m5(case_dir: &str) -> Option<EngineResult> {
+        let candles = load_candles(case_dir, "5")?;
+        let signals = generate_signals(&candles, None);
+        Some(EngineResult {
+            tf: "M5".to_string(),
+            signal_count: signals.len(),
+            signals,
+        })
+    }
+
+    pub fn analyze_m1(case_dir: &str) -> Option<EngineResult> {
+        let candles = load_candles(case_dir, "1")?;
+        let signals = generate_signals(&candles, None);
+        Some(EngineResult {
+            tf: "M1".to_string(),
+            signal_count: signals.len(),
+            signals,
+        })
+    }
+
+    /// Run only one TF (Task 017: single_tf mode).
+    pub fn analyze_single(case_dir: &str, tf: &str) -> Option<DrStoneOutput> {
+        let mut engines = HashMap::new();
+        let result = match tf {
+            "H4" => Self::analyze_h4(case_dir),
+            "H1" => Self::analyze_h1(case_dir),
+            "M30" => Self::analyze_m30(case_dir),
+            "M15" => Self::analyze_m15(case_dir),
+            "M5" => Self::analyze_m5(case_dir),
+            "M1" => Self::analyze_m1(case_dir),
+            _ => return None,
+        };
+        if let Some(r) = result {
+            let signal_count = r.signal_count;
+            engines.insert(tf.to_string(), r);
+            Some(DrStoneOutput {
+                engines,
+                total_signals: signal_count,
+                generated_at: chrono::Utc::now().to_rfc3339(),
+            })
+        } else {
+            None
+        }
+    }
+
     pub fn backtest_all(case_dir: &str) -> Option<HashMap<String, BacktestSummary>> {
         let mut results = HashMap::new();
 
@@ -101,6 +154,12 @@ impl DrStone {
         }
         if let Some(s) = backtest_engine(case_dir, "15", None) {
             results.insert("M15".to_string(), s);
+        }
+        if let Some(s) = backtest_engine(case_dir, "5", None) {
+            results.insert("M5".to_string(), s);
+        }
+        if let Some(s) = backtest_engine(case_dir, "1", None) {
+            results.insert("M1".to_string(), s);
         }
 
         Some(results)
