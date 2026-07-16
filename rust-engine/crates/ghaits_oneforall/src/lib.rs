@@ -1,10 +1,13 @@
 //! PyO3 wrapper for the OneForAll strategy engine.
 //!
-//! BUG-019 FIX D2: uses features["window"] directly (no internal buffer),
-//! reads indicators["tf"]/["mode"]/["chain"] to select the correct TF/mode,
-//! returns signal for requested TF only (no cross-TF selection),
-//! confidence from engine output (0.0 if engine doesn't produce it),
-//! errors go to meta["error"] + stderr (not silent flat).
+//! BUG-019 FIX D2 + revision R1/R3/R4/R5:
+//! - R1: writes case-meta.json (required by all engines)
+//! - R3: case-insensitive key matching for drstone (UPPERCASE) vs nakama (lowercase)
+//! - R4: reads signals OR trades (box engines use "trades")
+//! - R5: no default tf — fail-loud when missing
+//! - W1: no internal buffer, uses features["window"] directly
+//! - W3: confidence from engine (0.0 if not produced)
+//! - W5: errors go to meta["error"] + stderr
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -40,6 +43,15 @@ fn normalize_candle(bar: &serde_json::Value) -> Option<serde_json::Value> {
     }))
 }
 
+/// R1: Write case-meta.json — required by all engines.
+fn write_case_meta(case_dir: &Path, symbol: &str, anchor: &str) {
+    let meta = serde_json::json!({ "symbol": symbol, "anchor": anchor });
+    let _ = fs::write(
+        case_dir.join("case-meta.json"),
+        serde_json::to_string(&meta).unwrap_or_default(),
+    );
+}
+
 fn write_case_ohlc_for_tf(case_dir: &Path, candles: &[serde_json::Value], tf_code: &str) {
     let ohlc_dir = case_dir.join("ohlc");
     let forward_dir = case_dir.join("forward");
@@ -59,9 +71,20 @@ fn map_dir(dir: &str) -> &'static str {
     }
 }
 
+/// R4: Read signals OR trades from engine output.
+fn get_signals_array(val: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    val.get("signals")
+        .or_else(|| val.get("trades"))
+        .and_then(|s| s.as_array())
+}
+
 fn signal_to_py(py: Python<'_>, sig: &serde_json::Value, tf: &str, engine_label: &str) -> PyResult<PyObject> {
     let d = PyDict::new(py);
-    let dir = sig.get("dir").and_then(|v| v.as_str()).unwrap_or("flat");
+    let dir = sig
+        .get("dir")
+        .or_else(|| sig.get("direction"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("flat");
     d.set_item("side", map_dir(dir))?;
     d.set_item("confidence", 0.0f64)?;
     if let Some(sl) = sig.get("sl").and_then(|v| v.as_f64()) {
@@ -102,31 +125,27 @@ fn tf_to_code(tf: &str) -> &'static str {
     }
 }
 
-/// Extract first signal from an engines map for a specific TF.
+/// R3: Find signal for a specific TF in an engines map.
+/// Case-insensitive key matching — drstone keys are UPPERCASE ("H4"),
+/// nakama keys are lowercase ("h4").
 fn first_signal_for_tf(
     engines: &serde_json::Map<String, serde_json::Value>,
     target_tf: &str,
 ) -> Option<(serde_json::Value, String)> {
-    if target_tf == "all" {
-        // Return first available signal from any TF.
-        for (tf, result) in engines {
-            if let Some(signals) = result.get("signals").and_then(|s| s.as_array()) {
-                if let Some(sig) = signals.first() {
-                    return Some((sig.clone(), tf.clone()));
-                }
+    let target_lower = target_tf.to_ascii_lowercase();
+    for (key, result) in engines {
+        // R3: case-insensitive key comparison.
+        if key.to_ascii_lowercase() != target_lower {
+            continue;
+        }
+        // R4: read signals OR trades.
+        if let Some(sigs) = get_signals_array(result) {
+            if let Some(sig) = sigs.first() {
+                return Some((sig.clone(), key.clone()));
             }
         }
-        None
-    } else {
-        let key = target_tf.to_uppercase();
-        engines.get(&key).and_then(|result| {
-            result
-                .get("signals")
-                .and_then(|s| s.as_array())
-                .and_then(|s| s.first())
-                .map(|sig| (sig.clone(), key.clone()))
-        })
     }
+    None
 }
 
 #[pyclass]
@@ -151,11 +170,15 @@ impl Strategy {
             _ => return error_signal(py, "features['window'] is empty or missing"),
         };
 
+        let symbol = fjson.get("symbol").and_then(|v| v.as_str()).unwrap_or("XAUUSD");
+
         let indicators = fjson.get("indicators").and_then(|i| i.as_object());
-        let tf = indicators
-            .and_then(|i| i.get("tf"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("all");
+
+        // R5: no default tf — fail-loud when missing.
+        let tf = match indicators.and_then(|i| i.get("tf")).and_then(|v| v.as_str()) {
+            Some(t) => t,
+            None => return error_signal(py, "indicators['tf'] missing — cannot determine TF"),
+        };
 
         let candles: Vec<serde_json::Value> = window.iter().filter_map(normalize_candle).collect();
         if candles.is_empty() {
@@ -167,8 +190,12 @@ impl Strategy {
             Err(e) => return error_signal(py, &format!("tempdir failed: {e}")),
         };
 
-        // BUG-019 W2 fix: write candles to ALL TF files (OFA needs all TFs).
-        // OneForAll wraps both DrStone and Nakama, each needing their own TF data.
+        // R1: write case-meta.json.
+        let anchor = candles.last().and_then(|c| c["time"].as_str()).unwrap_or("");
+        write_case_meta(td.path(), symbol, anchor);
+
+        // OFA wraps DrStone + Nakama — both need candle data.
+        // Write to ALL TF files (OFA's internal engines each read their own TF).
         let all_codes = [("h4", "240"), ("h1", "60"), ("m30", "30"), ("m15", "15"), ("m5", "5"), ("m1", "1")];
         for (_label, code) in &all_codes {
             write_case_ohlc_for_tf(td.path(), &candles, code);
@@ -176,7 +203,6 @@ impl Strategy {
 
         let case_dir = td.path().to_string_lossy().to_string();
 
-        // BUG-019 W2+W4 fix: call analyze for requested TF only.
         let output = ghaith_engine::engines::OneForAll::analyze_all(&case_dir);
 
         match output {
@@ -184,10 +210,7 @@ impl Strategy {
                 let val = serde_json::to_value(&ofa_output)
                     .unwrap_or(serde_json::Value::Null);
 
-                // Try DrStone engines first, then Nakama.
-                let target_tf_upper = tf.to_uppercase();
-                let target_tf_lower = tf.to_ascii_lowercase();
-
+                // Try DrStone engines first (keys are UPPERCASE: "H4", "H1", ...).
                 if let Some(drstone) = val.get("drstone") {
                     if let Some(engines) = drstone.get("engines").and_then(|e| e.as_object()) {
                         if let Some((sig, found_tf)) = first_signal_for_tf(engines, tf) {
@@ -196,12 +219,10 @@ impl Strategy {
                     }
                 }
 
+                // Then Nakama (keys are lowercase: "h4", "h1", ...).
                 if let Some(nakama) = val.get("nakama") {
                     if let Some(nakama_obj) = nakama.as_object() {
-                        if let Some((sig, found_tf)) = first_signal_for_tf(
-                            nakama_obj,
-                            if tf == "all" { "all" } else { &target_tf_lower },
-                        ) {
+                        if let Some((sig, found_tf)) = first_signal_for_tf(nakama_obj, tf) {
                             return signal_to_py(py, &sig, &found_tf, "oneforall_rust:nakama");
                         }
                     }
@@ -241,7 +262,7 @@ mod tests {
     }
 
     #[test]
-    fn first_signal_for_tf_exact_match() {
+    fn first_signal_case_insensitive_drstone_uppercase() {
         let mut engines = serde_json::Map::new();
         engines.insert(
             "H4".to_string(),
@@ -253,18 +274,30 @@ mod tests {
     }
 
     #[test]
-    fn first_signal_for_tf_all_returns_first() {
+    fn first_signal_case_insensitive_nakama_lowercase() {
         let mut engines = serde_json::Map::new();
         engines.insert(
-            "H1".to_string(),
+            "h4".to_string(),
             serde_json::json!({"signals": [{"dir": "Sell", "sl": 1.0, "tp": 2.0}]}),
         );
-        let (sig, _tf) = first_signal_for_tf(&engines, "all").unwrap();
+        let (sig, tf) = first_signal_for_tf(&engines, "H4").unwrap();
+        assert_eq!(tf, "h4");
         assert_eq!(sig["dir"], "Sell");
     }
 
     #[test]
-    fn first_signal_for_tf_miss_returns_none() {
+    fn first_signal_reads_trades_field() {
+        let mut engines = serde_json::Map::new();
+        engines.insert(
+            "m15".to_string(),
+            serde_json::json!({"trades": [{"direction": "buy", "sl": 1.0, "tp": 2.0}]}),
+        );
+        let (sig, _tf) = first_signal_for_tf(&engines, "m15").unwrap();
+        assert_eq!(sig["direction"], "buy");
+    }
+
+    #[test]
+    fn first_signal_miss_returns_none() {
         let mut engines = serde_json::Map::new();
         engines.insert(
             "H4".to_string(),

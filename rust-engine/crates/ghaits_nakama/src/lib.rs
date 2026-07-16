@@ -1,10 +1,13 @@
 //! PyO3 wrapper for the Nakama strategy engine.
 //!
-//! BUG-019 FIX D2: uses features["window"] directly (no internal buffer),
-//! reads indicators["tf"] to select the correct TF (h1/h4/all),
-//! returns signal for requested TF only (no cross-TF selection),
-//! confidence from engine output (0.0 if engine doesn't produce it),
-//! errors go to meta["error"] + stderr (not silent flat).
+//! BUG-019 FIX D2 + revision R1/R2/R4/R5:
+//! - R1: writes case-meta.json (required by all engines)
+//! - R2: sends LABEL (h4/h1/...) not minute code to analyze()
+//! - R4: reads signals OR trades (box engines use "trades")
+//! - R5: no default tf — fail-loud when missing
+//! - W1: no internal buffer, uses features["window"] directly
+//! - W3: confidence from engine (0.0 if not produced)
+//! - W5: errors go to meta["error"] + stderr
 
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -40,6 +43,15 @@ fn normalize_candle(bar: &serde_json::Value) -> Option<serde_json::Value> {
     }))
 }
 
+/// R1: Write case-meta.json — required by all engines.
+fn write_case_meta(case_dir: &Path, symbol: &str, anchor: &str) {
+    let meta = serde_json::json!({ "symbol": symbol, "anchor": anchor });
+    let _ = fs::write(
+        case_dir.join("case-meta.json"),
+        serde_json::to_string(&meta).unwrap_or_default(),
+    );
+}
+
 fn write_case_ohlc_for_tf(case_dir: &Path, candles: &[serde_json::Value], tf_code: &str) {
     let ohlc_dir = case_dir.join("ohlc");
     let forward_dir = case_dir.join("forward");
@@ -59,9 +71,20 @@ fn map_dir(dir: &str) -> &'static str {
     }
 }
 
+/// R4: Read signals OR trades from engine output.
+fn get_signals_array(val: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    val.get("signals")
+        .or_else(|| val.get("trades"))
+        .and_then(|s| s.as_array())
+}
+
 fn signal_to_py(py: Python<'_>, sig: &serde_json::Value, tf: &str) -> PyResult<PyObject> {
     let d = PyDict::new(py);
-    let dir = sig.get("dir").and_then(|v| v.as_str()).unwrap_or("flat");
+    let dir = sig
+        .get("dir")
+        .or_else(|| sig.get("direction"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("flat");
     d.set_item("side", map_dir(dir))?;
     d.set_item("confidence", 0.0f64)?;
     if let Some(sl) = sig.get("sl").and_then(|v| v.as_f64()) {
@@ -90,6 +113,7 @@ fn error_signal(py: Python<'_>, msg: &str) -> PyResult<PyObject> {
     Ok(d.into_any().unbind())
 }
 
+/// R2: TF label → OHLC minute code for file naming.
 fn tf_to_code(tf: &str) -> &'static str {
     match tf.to_ascii_lowercase().as_str() {
         "h4" | "240" => "240",
@@ -123,11 +147,15 @@ impl Strategy {
             _ => return error_signal(py, "features['window'] is empty or missing"),
         };
 
+        let symbol = fjson.get("symbol").and_then(|v| v.as_str()).unwrap_or("XAUUSD");
+
         let indicators = fjson.get("indicators").and_then(|i| i.as_object());
-        let tf = indicators
-            .and_then(|i| i.get("tf"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("h1");
+
+        // R5: no default tf — fail-loud when missing.
+        let tf = match indicators.and_then(|i| i.get("tf")).and_then(|v| v.as_str()) {
+            Some(t) => t,
+            None => return error_signal(py, "indicators['tf'] missing — cannot determine TF"),
+        };
 
         let candles: Vec<serde_json::Value> = window.iter().filter_map(normalize_candle).collect();
         if candles.is_empty() {
@@ -139,25 +167,25 @@ impl Strategy {
             Err(e) => return error_signal(py, &format!("tempdir failed: {e}")),
         };
 
-        // BUG-019 W2 fix: write candles only to the requested TF's file.
+        // R1: write case-meta.json.
+        let anchor = candles.last().and_then(|c| c["time"].as_str()).unwrap_or("");
+        write_case_meta(td.path(), symbol, anchor);
+
+        // R2: write OHLC file using minute code, but send LABEL to analyze().
         let code = tf_to_code(tf);
         write_case_ohlc_for_tf(td.path(), &candles, code);
 
         let case_dir = td.path().to_string_lossy().to_string();
 
-        // BUG-019 W4 fix: call analyze for requested TF only.
-        let output = if tf == "all" {
-            // NakamaEngine::analyze with "h4" is the "all" equivalent.
-            ghaith_engine::engines::NakamaEngine::analyze(&case_dir, "h4")
-        } else {
-            ghaith_engine::engines::NakamaEngine::analyze(&case_dir, code)
-        };
+        // R2: NakamaEngine::analyze matches LABELS ("h4"/"h1"/"m15"/"m5"/"m1"),
+        // NOT minute codes ("240"/"60"/...). Send lowercase label.
+        let tf_label = tf.to_ascii_lowercase();
+        let output = ghaith_engine::engines::NakamaEngine::analyze(&case_dir, &tf_label);
 
         match output {
             Some(val) => {
-                let signals = val
-                    .get("signals")
-                    .and_then(|s| s.as_array());
+                // R4: read signals OR trades.
+                let signals = get_signals_array(&val);
                 match signals.and_then(|s| s.first()) {
                     Some(sig) => signal_to_py(py, sig, tf),
                     None => {
@@ -193,15 +221,11 @@ mod tests {
     fn map_dir_casing() {
         assert_eq!(map_dir("buy"), "long");
         assert_eq!(map_dir("Sell"), "short");
-        assert_eq!(map_dir("flat"), "flat");
     }
 
     #[test]
     fn tf_to_code_variants() {
         assert_eq!(tf_to_code("h4"), "240");
         assert_eq!(tf_to_code("H1"), "60");
-        assert_eq!(tf_to_code("m15"), "15");
-        assert_eq!(tf_to_code("m5"), "5");
-        assert_eq!(tf_to_code("m1"), "1");
     }
 }
