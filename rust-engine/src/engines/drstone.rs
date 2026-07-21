@@ -192,7 +192,7 @@ fn load_candles(case_dir: &str, tf_code: &str) -> Option<Vec<Candle>> {
     Some(result)
 }
 
-fn generate_signals(candles: &[Candle], fixed_sl: Option<f64>) -> Vec<Signal> {
+pub fn generate_signals(candles: &[Candle], fixed_sl: Option<f64>) -> Vec<Signal> {
     if candles.len() < 5 {
         return vec![];
     }
