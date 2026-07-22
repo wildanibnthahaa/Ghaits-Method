@@ -3,8 +3,9 @@ use crate::types::*;
 /// Pip value for XAUUSD
 pub const PIP: f64 = 0.10;
 
-/// Buffer pips for SL (legacy, unused in v2)
-pub const BUFFER_PIPS: f64 = 2.0;
+/// Buffer pips for SL (wick ± buffer). v0.3.0: 10.0 (was 2.0; interim 5.0 revised).
+/// Price offset = BUFFER_PIPS * PIP (XAU: 10 * 0.10 = 1.00 price units).
+pub const BUFFER_PIPS: f64 = 10.0;
 
 /// Swing detection period (candles each side)
 pub const SWING_PERIOD: usize = 3;

@@ -1,6 +1,6 @@
 //! PyO3 wrapper for the DrStone strategy engine.
 //!
-//! BUG-019 FIX D2 + revision R1/R5 + v0.2.0:
+//! BUG-019 FIX D2 + revision R1/R5 + v0.2.0 + v0.3.0:
 //! - R1: writes case-meta.json (required by all engines)
 //! - R5: no default tf="all" — fail-loud when indicators["tf"] missing
 //! - W1: no internal buffer, uses features["window"] directly
@@ -9,6 +9,7 @@
 //! - W4: returns signal for requested TF only
 //! - W5: errors go to meta["error"] + stderr
 //! - v0.2.0: entry/fresh/time passthrough, signals list, contract_version=2
+//! - v0.3.0: BUFFER_PIPS 2→10 (SL wick offset only; formula unchanged; owner final)
 
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -265,7 +266,7 @@ mod tests {
             (102.0, 108.0, 98.0),  // 5
             (106.0, 110.0, 104.0), // 6
             (108.0, 110.0, 106.0), // 7: high=110
-            (111.0, 118.0, 109.0), // 8: BUY at level=110, low=109 -> SL=108.8
+            (111.0, 118.0, 109.0), // 8: BUY at level=110, low=109 -> SL=109-BUFFER*PIP
             (116.0, 120.0, 102.0), // 9: swing low (low=102)
             (120.0, 125.0, 118.0), // 10: swing high (high=125) -> TP
             (122.0, 123.0, 116.0), // 11
@@ -300,7 +301,7 @@ mod tests {
             (208.0, 212.0, 204.0), // 5
             (206.0, 210.0, 200.0), // 6
             (204.0, 208.0, 198.0), // 7: low=198
-            (196.0, 200.0, 185.0), // 8: SELL at level=198, high=200 -> SL=200.2
+            (196.0, 200.0, 185.0), // 8: SELL at level=198, high=200 -> SL=200+BUFFER*PIP
             (190.0, 206.0, 182.0), // 9: swing high (high=206)
             (186.0, 190.0, 178.0), // 10: swing low (low=178) -> TP
             (184.0, 188.0, 180.0), // 11
@@ -353,6 +354,57 @@ mod tests {
         assert_eq!(sig.entry, 198.0, "entry should be the broken level (prev.low)");
         assert!(sig.tp < sig.entry, "Sell TP ({}) must be below entry ({})", sig.tp, sig.entry);
         assert!(sig.sl > sig.entry, "Sell SL ({}) must be above entry ({})", sig.sl, sig.entry);
+    }
+
+    /// v0.3.0: Buy SL = trigger-candle wick low − 10 pips (BUFFER_PIPS * PIP).
+    #[test]
+    fn buy_sl_is_wick_low_minus_ten_pips() {
+        use ghaith_engine::utils::{BUFFER_PIPS, PIP};
+        assert!((BUFFER_PIPS - 10.0).abs() < 1e-12, "BUFFER_PIPS must be 10.0");
+        assert!((PIP - 0.10).abs() < 1e-12, "PIP must be 0.10 for XAUUSD");
+
+        let candles = buy_fixture();
+        // Break candle idx=8 has low=109.0
+        let wick_low = candles[8].low;
+        let expected_sl = wick_low - BUFFER_PIPS * PIP; // 109.0 - 1.00 = 108.0
+
+        let signals = ghaith_engine::engines::drstone::generate_signals(&candles, None);
+        let buy_sig = signals
+            .iter()
+            .find(|s| s.dir == ghaith_engine::types::Direction::Buy && (s.entry - 110.0).abs() < 1e-9)
+            .expect("Buy signal at 110");
+        assert!(
+            (buy_sig.sl - expected_sl).abs() < 1e-9,
+            "Buy SL {} != wick_low - 10pip {} (wick_low={})",
+            buy_sig.sl,
+            expected_sl,
+            wick_low
+        );
+    }
+
+    /// v0.3.0: Sell SL = trigger-candle wick high + 10 pips (BUFFER_PIPS * PIP).
+    #[test]
+    fn sell_sl_is_wick_high_plus_ten_pips() {
+        use ghaith_engine::utils::{BUFFER_PIPS, PIP};
+        assert!((BUFFER_PIPS - 10.0).abs() < 1e-12);
+
+        let candles = sell_fixture();
+        // Break candle idx=8 has high=200.0
+        let wick_high = candles[8].high;
+        let expected_sl = wick_high + BUFFER_PIPS * PIP; // 200.0 + 1.00 = 201.0
+
+        let signals = ghaith_engine::engines::drstone::generate_signals(&candles, None);
+        let sell_sig = signals
+            .iter()
+            .find(|s| s.dir == ghaith_engine::types::Direction::Sell && (s.entry - 198.0).abs() < 1e-9)
+            .expect("Sell signal at 198");
+        assert!(
+            (sell_sig.sl - expected_sl).abs() < 1e-9,
+            "Sell SL {} != wick_high + 10pip {} (wick_high={})",
+            sell_sig.sl,
+            expected_sl,
+            wick_high
+        );
     }
 
     #[test]
