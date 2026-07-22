@@ -1,3 +1,7 @@
+[workspace]
+members = ["crates/ghaits_nakama", "crates/ghaits_drstone", "crates/ghaits_oneforall"]
+resolver = "2"
+
 [package]
 name = "ghaith-engine"
 version = "0.1.0"
@@ -11,4 +15,4 @@ chrono = { version = "0.4", features = ["serde"] }
 
 [lib]
 name = "ghaith_engine"
-crate-type = ["lib", "cdylib"]  # lib for Rust, cdylib for Python FFI
+crate-type = ["lib"]
